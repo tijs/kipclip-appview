@@ -19,3 +19,11 @@ Key patterns:
 - OAuth sessions are managed via encrypted cookies.
 - Frontend uses an AppContext provider with a cache layer for offline-first UX.
 - AT Protocol TIDs are base32-encoded timestamps used as record keys.
+
+## AT Protocol dependency releases
+
+Kipclip is the remaining consumer of the `@tijs` OAuth client, OAuth facade,
+sessions, and storage packages. Use the latest stable versions in Kipclip's
+exact JSR pins and keep the facade's JSR and npm pins in sync. Verify new
+releases install from both registries. Update the facade before Kipclip when a
+shared dependency changes so the app resolves one version of each package.

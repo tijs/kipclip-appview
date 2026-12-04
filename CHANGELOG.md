@@ -4,6 +4,13 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.28.8] - 2026-12-04
+
+### Changed
+
+- Align Kipclip and its OAuth facade on the current AT Protocol session and
+  storage releases.
+
 ## [0.28.7] - 2026-12-04
 
 ### Fixed
