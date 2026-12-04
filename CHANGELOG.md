@@ -4,6 +4,17 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.28.7] - 2026-12-04
+
+### Fixed
+
+- Restore login on strict self-hosted PDSes by signing pushed authorization
+  requests with DPoP. Thanks to rtw.run for reporting the issue.
+
+### Security
+
+- Update the WebSocket dependency to address a memory exhaustion advisory.
+
 ## [0.28.6] - 2026-11-27
 
 ### Fixed
