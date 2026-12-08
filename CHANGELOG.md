@@ -4,6 +4,12 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.28.10] - 2026-12-08
+
+### Fixed
+
+- Preserve links to two older Kipclip logo and mascot SVGs after the CDN move.
+
 ## [0.28.9] - 2026-12-08
 
 ### Changed
