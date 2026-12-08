@@ -17,7 +17,7 @@ import { HomeMentions } from "./HomeMentions.tsx";
 import { HomeReviews } from "./HomeReviews.tsx";
 import { HomeSupporters } from "./HomeSupporters.tsx";
 
-const HERO_IMG = "https://cdn.kipclip.com/images/kip-satchel-transparent.png";
+const HERO_IMG = "/static/images/kip-satchel-transparent.png";
 
 function stagger(ms: number): CSSProperties {
   return { animationDelay: `${ms}ms`, animationFillMode: "both" };
@@ -142,7 +142,7 @@ export function Home() {
         <header className="px-4 sm:px-6 py-4 flex items-center justify-between max-w-6xl mx-auto w-full">
           <a href="/" className="flex items-center gap-2 group">
             <img
-              src="https://cdn.kipclip.com/images/kip-vignette.png"
+              src="/static/images/kip-vignette.png"
               alt=""
               className="w-8 h-8"
             />
@@ -259,7 +259,7 @@ export function Home() {
                 title="Source on Tangled"
               >
                 <img
-                  src="https://cdn.kipclip.com/images/tangled.svg"
+                  src="/static/images/tangled.svg"
                   alt=""
                   width={14}
                   height={14}

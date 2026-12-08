@@ -90,7 +90,7 @@ export function registerStaticRoutes(
   <Description>Search your kipclip bookmarks</Description>
   <InputEncoding>UTF-8</InputEncoding>
   <Url type="text/html" template="https://kipclip.com/?q={searchTerms}" />
-  <Image width="16" height="16" type="image/x-icon">https://cdn.kipclip.com/favicons/favicon.ico</Image>
+  <Image width="16" height="16" type="image/x-icon">https://kipclip.com/static/favicons/favicon.ico</Image>
 </OpenSearchDescription>`,
       {
         headers: {

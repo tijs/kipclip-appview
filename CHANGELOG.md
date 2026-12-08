@@ -4,6 +4,13 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.28.9] - 2026-12-08
+
+### Changed
+
+- Serve Kipclip’s brand images, landing-page screenshots, and app icons from
+  kipclip.com.
+
 ## [0.28.8] - 2026-12-04
 
 ### Changed

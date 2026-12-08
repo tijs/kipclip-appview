@@ -29,7 +29,7 @@ export function registerOAuthRoutes(app: App<any>): App<any> {
         application_type: "web",
         token_endpoint_auth_method: "none",
         dpop_bound_access_tokens: true,
-        logo_uri: "https://cdn.kipclip.com/images/kip-vignette.png",
+        logo_uri: `${baseUrl}/static/images/kip-vignette.png`,
       }),
       {
         headers: {

@@ -1,15 +1,10 @@
 import type { Key } from "react";
 import { PageShell } from "./PageShell.tsx";
 
-const CDN = "https://cdn.kipclip.com";
-
 interface Asset {
   name: string;
   filename: string;
   description: string;
-  /** Optional override path. Used for SVG logomarks served from /static
-   *  rather than the CDN. */
-  url?: string;
 }
 
 const assets: Asset[] = [
@@ -36,29 +31,26 @@ const assets: Asset[] = [
   {
     name: "Logomark (SVG, color)",
     filename: "kipclip-color.svg",
-    url: "https://cdn.kipclip.com/images/kipclip-color.svg",
     description:
       "Kipclip logomark in color, from the cozylittle.house atmologos set",
   },
   {
     name: "Logomark (SVG, B&W)",
     filename: "kipclip-bw.svg",
-    url: "https://cdn.kipclip.com/images/kipclip-bw.svg",
     description:
       "Kipclip logomark in black and white, from the cozylittle.house atmologos set",
   },
 ];
 
 function DownloadCard(
-  { name, filename, description, url: urlOverride }: {
+  { name, filename, description }: {
     key?: Key | null;
     name: string;
     filename: string;
     description: string;
-    url?: string;
   },
 ) {
-  const url = urlOverride ?? `${CDN}/images/${filename}`;
+  const url = `/static/images/${filename}`;
   const isSvg = filename.endsWith(".svg");
 
   return (

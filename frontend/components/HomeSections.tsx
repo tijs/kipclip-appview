@@ -165,20 +165,20 @@ export function Preview() {
     { src: string; src2x: string; alt: string; caption: string }
   > = [
     {
-      src: "https://cdn.kipclip.com/images/landing-preview-1.png",
-      src2x: "https://cdn.kipclip.com/images/landing-preview-1@2x.png",
+      src: "/static/images/landing-preview-1.png",
+      src2x: "/static/images/landing-preview-1@2x.png",
       alt: "Your bookmarks list with tags",
       caption: "Your bookmarks, with tags instead of folders.",
     },
     {
-      src: "https://cdn.kipclip.com/images/landing-preview-2.png",
-      src2x: "https://cdn.kipclip.com/images/landing-preview-2@2x.png",
+      src: "/static/images/landing-preview-2.png",
+      src2x: "/static/images/landing-preview-2@2x.png",
       alt: "Reading list view with article cards",
       caption: "A reading list for the stuff you'll actually read later.",
     },
     {
-      src: "https://cdn.kipclip.com/images/landing-preview-3.png",
-      src2x: "https://cdn.kipclip.com/images/landing-preview-3@2x.png",
+      src: "/static/images/landing-preview-3.png",
+      src2x: "/static/images/landing-preview-3@2x.png",
       alt: "Bookmark detail with notes, tags, and archived snapshot",
       caption: "Notes, tags, and archived snapshots on every bookmark.",
     },

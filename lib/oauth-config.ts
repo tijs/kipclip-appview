@@ -34,7 +34,7 @@ function buildOAuth(resolvedBaseUrl: string) {
   oauth = createATProtoOAuth({
     baseUrl,
     appName: "kipclip",
-    logoUri: "https://cdn.kipclip.com/images/kip-vignette.png",
+    logoUri: `${baseUrl}/static/images/kip-vignette.png`,
     cookieSecret: COOKIE_SECRET,
     sessionTtl: 60 * 60 * 24 * 14,
     scope: OAUTH_SCOPES,

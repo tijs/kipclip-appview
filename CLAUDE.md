@@ -67,24 +67,13 @@ deployed release until a separately approved cutover.
 - **Storage layer**: writes always go to the user's PDS via AT Protocol; reads
   serve from the local mirror when available, fall through to PDS otherwise (see
   Storage layout below)
-- **Static assets**: Bunny CDN (`cdn.kipclip.com`). Single source of truth for
-  every brand image, OG card, mascot, and logomark used by the appview. Uploads
-  land in the `kipclip` Storage Zone under `images/` and serve from
-  `https://cdn.kipclip.com/images/<filename>`. Don't add new images to
-  `static/images/` in the repo — that path was retired in v0.24.0; reference CDN
-  URLs from components and `frontend/index.html` directly. New asset workflow:
-  generate locally → upload via the Bunny dashboard (Storage → kipclip → File
-  manager → `images/`) → reference the CDN URL in code. Favicons live next to
-  images at `cdn.kipclip.com/favicons/`.
-  - **Social/OG card regeneration**: `scripts/og-card.html` is the source for
-    `cdn.kipclip.com/images/og-card.png` (1200×630). Edit copy/design in the
-    HTML, open it in Chrome at a 1200×630 viewport, screenshot the page (it
-    renders at 2× DPR → 2400×1260), then
-    `sips -z 630 1200 input.png --out
-    og-card.png` to scale back down.
-    Upload to Bunny over the existing `images/og-card.png`, purge the CDN URL,
-    and re-validate via the LinkedIn / Facebook / X share-card debuggers. The
-    `<meta>` URLs in `frontend/index.html` don't change.
+- **Static assets**: Brand images, screenshots, and favicons ship with the app
+  in `static/images/` and `static/favicons/`. The existing `/static/*` route
+  serves them. Update the files in the repo and ship a release.
+  - **Social/OG card regeneration**: Open `scripts/og-card.html` at a 1200×630
+    viewport and capture the card. If the browser renders at 2× DPR, use
+    `sips -z 630 1200 input.png --out static/images/og-card.png`. After
+    deployment, verify the public image and social share previews.
 
 ### Storage layout
 

@@ -27,6 +27,51 @@ assertIsolated();
 const handler = app.handler();
 const origin = "https://migration.example";
 
+Deno.test("public metadata points to images served by the app", async () => {
+  const homepage = await (await handler(new Request(origin))).text();
+  const openSearch = await (
+    await handler(new Request(`${origin}/opensearch.xml`))
+  ).text();
+  const oauth = await (
+    await handler(new Request(`${origin}/oauth-client-metadata.json`))
+  ).json();
+  const manifest = await (
+    await handler(new Request(`${origin}/static/manifest.webmanifest`))
+  ).json();
+
+  assertStringIncludes(
+    homepage,
+    "https://kipclip.com/static/images/og-card.png",
+  );
+  assertStringIncludes(
+    openSearch,
+    "https://kipclip.com/static/favicons/favicon.ico",
+  );
+  assertEquals(
+    oauth.logo_uri,
+    new URL("/static/images/kip-vignette.png", oauth.client_id).href,
+  );
+
+  for (
+    const [path, mime] of [
+      ["/static/images/og-card.png", "image/png"],
+      [new URL(oauth.logo_uri).pathname, "image/png"],
+      ["/static/favicons/favicon.ico", "image/vnd.microsoft.icon"],
+      ...manifest.icons.map(({ src }: { src: string }) => [src, "image/png"]),
+    ]
+  ) {
+    assert(path.startsWith("/static/"));
+    const image = await handler(new Request(`${origin}${path}`));
+    assertEquals(image.status, 200, path);
+    assertEquals(image.headers.get("content-type"), mime, path);
+    assertEquals(
+      new Uint8Array(await image.arrayBuffer()),
+      await Deno.readFile(new URL(`..${path}`, import.meta.url)),
+      path,
+    );
+  }
+});
+
 /** Each fixture gets an independent static module's existing per-process cache. */
 async function staticFixture(
   manifest: unknown,

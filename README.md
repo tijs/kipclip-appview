@@ -32,7 +32,7 @@ bookmark lexicon.
 - **Database**: local SQLite (`DATABASE_URL`) for all reads, sessions, and
   settings
 - **Bookmark storage (source of truth)**: user's PDS (not the AppView)
-- **Static assets**: Bunny CDN (`cdn.kipclip.com`)
+- **Static assets**: Served from `/static/` on the app server
 - **Edge**: Caddy on the box (TLS, security headers, CSP+SRI)
 
 ## Project Structure
@@ -92,8 +92,8 @@ deno task test
 
 ## Mascot
 
-The kipclip mascot is Kip, a friendly chicken. Mascot images are hosted on Bunny
-CDN at `cdn.kipclip.com/images/`.
+The kipclip mascot is Kip, a friendly chicken. Mascot images ship with the app
+in `static/images/`.
 
 ## OAuth Flow
 

@@ -95,7 +95,7 @@ export function About() {
             style={{ backgroundColor: "var(--coral)" }}
           >
             <img
-              src="https://cdn.kipclip.com/images/tangled.svg"
+              src="/static/images/tangled.svg"
               alt=""
               width={20}
               height={20}
