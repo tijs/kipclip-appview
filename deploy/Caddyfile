@@ -103,6 +103,7 @@ www.kipclip.com {
 # Preserve published asset URLs from before assets shipped with the app.
 cdn.kipclip.com {
 	@assets path /images/* /favicons/*
+	redir /favicons/site.webmanifest https://kipclip.com/static/manifest.webmanifest{?query} 308
 	redir @assets https://kipclip.com/static{uri} 308
 	respond 404
 }
