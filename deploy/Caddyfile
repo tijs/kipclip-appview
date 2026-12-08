@@ -99,3 +99,10 @@ kipclip.com {
 www.kipclip.com {
 	redir https://kipclip.com{uri} 308
 }
+
+# Preserve published asset URLs from before assets shipped with the app.
+cdn.kipclip.com {
+	@assets path /images/* /favicons/*
+	redir @assets https://kipclip.com/static{uri} 308
+	respond 404
+}
