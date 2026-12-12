@@ -85,17 +85,17 @@ Risk-first: anything with an external unknown comes first, so a blocker
 surfaces while there is still time to change course. The numbered phases
 below are detailed specs; execute them in this order.
 
-| # | Checkpoint | Why here | Done when |
-| --- | --- | --- | --- |
-| C0 | Harness seed (Phase 0) | cheap, and every ranking decision depends on it | baseline numbers on the frozen holdout |
-| C1 | Comail access spike (Phase 6) | hardest external dependency: OAuth scope, space type, SDK, connect UI | one real message read through the connect flow with the flag on |
-| C2 | Ranker core (Phase 1) | core product value | beats baseline on precision@10; shadow logs clean |
-| C3 | Reader UI (Phase 2) | large but well understood | mobile smoke test; durable actions |
-| C4 | Write-back (Phase 3) | destructive, needs care | idempotent delete/untag with undo verified |
-| C5 | Auto-save gate (Phase 4) | depends on C2 and C4 | shadow precision at or above 80% |
-| C6 | Social signal (Phase 5) | additive | no precision loss; toggle restores |
-| C7 | iOS contract (Phase 7) | integration last | versioned contract; no purchase CTA |
-| C8 | Offline fine-tuning (Phase 8) | only after plateau | beats weights-free on the holdout |
+| # | Checkpoint | Why here | Done when | Status |
+| --- | --- | --- | --- | --- |
+| C0 | Harness seed (Phase 0) | cheap, and every ranking decision depends on it | baseline numbers on the frozen holdout | done: `lib/reader/evaluation.ts`, `scripts/reader-eval.ts`; baseline run on 393 real rows (8 splits) |
+| C1 | Comail access spike (Phase 6) | hardest external dependency: OAuth scope, space type, SDK, connect UI | one real message read through the connect flow with the flag on | in progress: Space scope, per-DID allowlist, `/connect/comail`, settings card and Space reader shipped; live read blocked on OAuth consent and the Space type |
+| C2 | Ranker core (Phase 1) | core product value | beats baseline on precision@10; shadow logs clean | core done: example bank, retrieval, bounded prompt, response parsing, cache, signals; model adapter and shadow run pending |
+| C3 | Reader UI (Phase 2) | large but well understood | mobile smoke test; durable actions | not started; needs the signal store |
+| C4 | Write-back (Phase 3) | destructive, needs care | idempotent delete/untag with undo verified | core done: verified untag/delete in `lib/reader/actions.ts`; durable job queue and undo pending |
+| C5 | Auto-save gate (Phase 4) | depends on C2 and C4 | shadow precision at or above 80% | core done: calibration plus exploration in `lib/reader/gate.ts`; shadow mode pending |
+| C6 | Social signal (Phase 5) | additive | no precision loss; toggle restores | not started |
+| C7 | iOS contract (Phase 7) | integration last | versioned contract; no purchase CTA | not started |
+| C8 | Offline fine-tuning (Phase 8) | only after plateau | beats weights-free on the holdout | not started |
 
 Notes:
 
