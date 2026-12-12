@@ -52,7 +52,7 @@ function validate(ref: BookmarkRef): BookmarkRef {
   return ref;
 }
 
-interface RecordState {
+export interface RecordState {
   cid: string;
   value: Record<string, unknown>;
 }
@@ -69,7 +69,7 @@ function xrpc(
   return url.toString();
 }
 
-async function getRecord(
+export async function getRecord(
   session: ReaderSession,
   ref: BookmarkRef,
 ): Promise<RecordState | null> {
