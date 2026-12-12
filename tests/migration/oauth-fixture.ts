@@ -3,7 +3,7 @@ import { OAuthClient } from "@tijs/oauth-client-deno";
 import { SessionManager } from "@tijs/atproto-sessions";
 import { assert, assertEquals } from "@std/assert";
 import { createMockSession } from "../test-helpers.ts";
-import { OAUTH_SCOPES } from "../../lib/oauth-scopes.ts";
+import { BASE_OAUTH_SCOPES } from "../../lib/oauth-scopes.ts";
 import { withMockFetch } from "./isolation.ts";
 
 export const fixtureDid = "did:plc:migrationfixture";
@@ -73,7 +73,7 @@ export async function withOAuthBoundary<T>(
   const calls: OAuthCalls = { authorize: [], callback: [], restore: [] };
   prototype.authorize = (handle, options) => {
     calls.authorize.push({ handle, options });
-    assertEquals(options?.scope, OAUTH_SCOPES);
+    assertEquals(options?.scope, BASE_OAUTH_SCOPES);
     return errors.authorize
       ? Promise.reject(errors.authorize)
       : Promise.resolve(new URL("https://auth.example/authorize?fixture=true"));

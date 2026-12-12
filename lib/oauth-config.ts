@@ -8,7 +8,7 @@ import { getHost } from "../runtime/host.ts";
 import { createATProtoOAuth } from "@tijs/atproto-oauth";
 import { sqliteAdapter, SQLiteStorage } from "@tijs/atproto-storage";
 import { db } from "./db.ts";
-import { OAUTH_SCOPES } from "./oauth-scopes.ts";
+import { comailScopes } from "./comail.ts";
 
 let oauth: ReturnType<typeof createATProtoOAuth> | null = null;
 let baseUrl: string | null = null;
@@ -37,7 +37,7 @@ function buildOAuth(resolvedBaseUrl: string) {
     logoUri: `${baseUrl}/static/images/kip-vignette.png`,
     cookieSecret: COOKIE_SECRET,
     sessionTtl: 60 * 60 * 24 * 14,
-    scope: OAUTH_SCOPES,
+    scope: comailScopes(),
     storage: new SQLiteStorage(sqliteAdapter(db), {
       tableName: "iron_session_storage",
     }),

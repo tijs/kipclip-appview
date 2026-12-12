@@ -17,6 +17,7 @@
  * this module does not assume Comail's collections.
  */
 import { SpaceReader } from "@atproto/lex-space";
+export { spaceReadScope } from "./space-scope.ts";
 
 export const DEFAULT_PAGE_LIMIT = 50;
 export const DEFAULT_MAX_RECORDS = 500;
@@ -112,22 +113,6 @@ export function parseSpaceRecordUri(uri: unknown): SpaceRecordRefParts | null {
     !isDid(author) || !isNsid(collection) || !isSkey(rkey)
   ) return null;
   return { authority, spaceType, skey, author, collection, rkey };
-}
-
-/**
- * OAuth scope granting read access to a space type.
- *
- * `authority` is `"self"` for the user's own spaces, `"*"` for every space
- * the user is a member of, or a specific DID.
- */
-export function spaceReadScope(spaceType: string, authority = "*"): string {
-  if (!isNsid(spaceType)) {
-    throw new SpaceReadError("invalid", "invalid space type");
-  }
-  if (authority !== "*" && authority !== "self" && !isDid(authority)) {
-    throw new SpaceReadError("invalid", "invalid space authority");
-  }
-  return `space:${spaceType}?authority=${authority}&action=read`;
 }
 
 /** Recursively bound an arbitrary record value to a JSON-safe object. */

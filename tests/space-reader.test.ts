@@ -94,13 +94,7 @@ Deno.test("space read scope validates its parts", () => {
   );
   assert(spaceReadScope(SPACE_TYPE, DID).includes(`authority=${DID}`));
   for (const bad of ["", "not a type", "--flag"]) {
-    let threw = false;
-    try {
-      spaceReadScope(bad);
-    } catch (error) {
-      threw = error instanceof SpaceReadError;
-    }
-    assert(threw, bad);
+    assertThrows(() => spaceReadScope(bad), TypeError);
   }
 });
 
