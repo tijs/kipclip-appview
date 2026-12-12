@@ -16,9 +16,11 @@ import {
 } from "../../mirror/upserts.ts";
 import { ReaderActionError } from "../../lib/reader/actions.ts";
 import {
-  performReaderAction,
-  READER_ACTIONS,
-} from "../../lib/reader/service.ts";
+  READER_API_VERSION,
+  readerError,
+  validateReaderActionRequest,
+} from "../../shared/reader-contract.ts";
+import { performReaderAction } from "../../lib/reader/service.ts";
 
 export function registerReaderRoutes(app: App<any>): App<any> {
   app = app.post("/api/reader/actions", async (ctx) => {
@@ -28,14 +30,20 @@ export function registerReaderRoutes(app: App<any>): App<any> {
       );
       if (!session) return createAuthErrorResponse(error);
       if (!comailReaderEnabledFor(session.did)) {
-        return Response.json({ error: "Not found" }, { status: 404 });
+        return Response.json(readerError("Not found"), { status: 404 });
       }
-      const body = await ctx.req.json().catch(() => null);
-      const rkey = body && typeof body.rkey === "string" ? body.rkey : "";
-      const action = body && typeof body.action === "string" ? body.action : "";
-      if (!rkey || !(READER_ACTIONS as readonly string[]).includes(action)) {
-        return Response.json({ error: "Invalid request" }, { status: 400 });
+      const request = validateReaderActionRequest(
+        await ctx.req.json().catch(() => null),
+      );
+      if (!request) {
+        return Response.json(
+          readerError("Invalid request", "invalid_request"),
+          {
+            status: 400,
+          },
+        );
       }
+      const { rkey, action } = request;
       const uri = `at://${session.did}/${BOOKMARK_COLLECTION}/${rkey}`;
       const result = await performReaderAction({
         db,
@@ -53,9 +61,13 @@ export function registerReaderRoutes(app: App<any>): App<any> {
             value: change.value,
           });
         },
-      }, { rkey, action: action as (typeof READER_ACTIONS)[number] });
+      }, { rkey, action });
       return setSessionCookie(
-        Response.json({ success: true, ...result }),
+        Response.json({
+          version: READER_API_VERSION,
+          success: true,
+          ...result,
+        }),
         setCookieHeader,
       );
     } catch (error) {
@@ -65,10 +77,14 @@ export function registerReaderRoutes(app: App<any>): App<any> {
           : error.code === "invalid"
           ? 400
           : 502;
-        return Response.json({ error: error.message }, { status });
+        return Response.json(readerError(error.message, error.code), {
+          status,
+        });
       }
       console.error("Error in reader action:", error);
-      return Response.json({ error: "Reader action failed" }, { status: 500 });
+      return Response.json(readerError("Reader action failed"), {
+        status: 500,
+      });
     }
   });
   return app;
