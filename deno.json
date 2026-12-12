@@ -12,6 +12,7 @@
     "@tijs/atproto-storage": "jsr:@tijs/atproto-storage@1.3.2",
     "@tijs/oauth-client-deno": "jsr:@tijs/oauth-client-deno@5.2.3",
     "@libsql/client": "npm:@libsql/client@0.17.3",
+    "@atproto/lex-space": "npm:@atproto/lex-space@0.1.1",
     "@sentry/deno": "npm:@sentry/deno@10.34.0",
     "esbuild": "npm:esbuild@0.28.1",
     "html-entities": "npm:html-entities@2.6.0",
