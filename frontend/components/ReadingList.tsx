@@ -1,20 +1,26 @@
-import { useEffect, useState } from "react";
-import type { Key } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { Key, PointerEvent as ReactPointerEvent } from "react";
 import { useApp } from "../context/AppContext.tsx";
 import { type DateFormatOption, formatDate } from "../../shared/date-format.ts";
 import type { EnrichedBookmark } from "../../shared/types.ts";
 import { useMarkAsRead } from "../hooks/useMarkAsRead.ts";
 import { toast } from "sonner";
 import { Tag } from "./Tag.tsx";
+import { type ReaderAction, ReaderDetail } from "./ReaderDetail.tsx";
+import { apiPost } from "../utils/api.ts";
 
 function ReadingListCard(
-  { bookmark, dateFormat, onMarkAsRead }: {
+  { bookmark, dateFormat, onMarkAsRead, onOpen, onSwipe }: {
     key?: Key | null;
     bookmark: EnrichedBookmark;
     dateFormat?: DateFormatOption;
     onMarkAsRead: (bookmark: EnrichedBookmark) => void;
+    onOpen: (bookmark: EnrichedBookmark) => void;
+    onSwipe: (bookmark: EnrichedBookmark, action: ReaderAction) => void;
   },
 ) {
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
+  const swiped = useRef(false);
   // Extract domain from URL
   const domain = (() => {
     try {
@@ -27,12 +33,34 @@ function ReadingListCard(
   const formattedDate = formatDate(bookmark.createdAt, dateFormat);
 
   const handleClick = () => {
-    globalThis.open(bookmark.subject, "_blank", "noopener,noreferrer");
+    if (swiped.current) {
+      swiped.current = false;
+      return;
+    }
+    onOpen(bookmark);
+  };
+  const handlePointerDown = (event: ReactPointerEvent) => {
+    if (event.pointerType === "mouse") return;
+    swipeStart.current = { x: event.clientX, y: event.clientY };
+    swiped.current = false;
+  };
+  const handlePointerUp = (event: ReactPointerEvent) => {
+    const origin = swipeStart.current;
+    swipeStart.current = null;
+    if (!origin) return;
+    const dx = event.clientX - origin.x;
+    const dy = event.clientY - origin.y;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    swiped.current = true;
+    onSwipe(bookmark, dx < 0 ? "skip" : "less");
   };
 
   return (
     <article
       onClick={handleClick}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      style={{ touchAction: "pan-y" }}
       className="relative group bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden cursor-pointer transition-shadow hover:shadow-md"
     >
       <button
@@ -246,7 +274,38 @@ export function ReadingList() {
     preferences,
     readingListSearchQuery,
     setReadingListSearchQuery,
+    updateBookmark,
+    deleteBookmark,
   } = useApp();
+  const [detail, setDetail] = useState<EnrichedBookmark | null>(null);
+
+  async function performAction(
+    bookmark: EnrichedBookmark,
+    action: ReaderAction,
+  ): Promise<boolean> {
+    const rkey = bookmark.uri.split("/").pop() ?? "";
+    try {
+      const response = await apiPost("/api/reader/actions", { rkey, action });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error || "Action failed");
+      }
+      if (action === "read") {
+        updateBookmark({
+          ...bookmark,
+          tags: (bookmark.tags ?? []).filter((tag) =>
+            tag !== preferences.readingListTag
+          ),
+        });
+      } else {
+        deleteBookmark(bookmark.uri);
+      }
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Action failed");
+      return false;
+    }
+  }
   const dateFormat = preferences.dateFormat as DateFormatOption;
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const { markAsRead, undo, pending } = useMarkAsRead();
@@ -385,12 +444,21 @@ export function ReadingList() {
                     bookmark={bookmark}
                     dateFormat={dateFormat}
                     onMarkAsRead={markAsRead}
+                    onOpen={setDetail}
+                    onSwipe={(item, action) => void performAction(item, action)}
                   />
                 ))}
               </div>
             )}
         </div>
       </main>
+      {detail && (
+        <ReaderDetail
+          bookmark={detail}
+          onClose={() => setDetail(null)}
+          onAction={performAction}
+        />
+      )}
     </div>
   );
 }
