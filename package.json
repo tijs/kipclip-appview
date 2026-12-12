@@ -10,12 +10,14 @@
     "start:bun": "bun runtime/bun/server.mjs"
   },
   "dependencies": {
+    "@atproto/lex": "^0.8.3",
     "@atproto/lex-space": "0.1.1",
     "@hono/node-server": "2.1.6",
     "@libsql/client": "0.17.3",
     "@sentry/bun": "10.76.2",
     "@sentry/node": "10.76.2",
     "hono": "4.13.18",
+    "postal-mime": "^4.2.1",
     "ws": "8.23.0"
   }
 }
