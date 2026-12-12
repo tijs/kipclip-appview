@@ -88,7 +88,7 @@ below are detailed specs; execute them in this order.
 | # | Checkpoint | Why here | Done when | Status |
 | --- | --- | --- | --- | --- |
 | C0 | Harness seed (Phase 0) | cheap, and every ranking decision depends on it | baseline numbers on the frozen holdout | done: `lib/reader/evaluation.ts`, `scripts/reader-eval.ts`; baseline run on 393 real rows (8 splits) |
-| C1 | Comail access spike (Phase 6) | hardest external dependency: OAuth scope, space type, SDK, connect UI | one real message read through the connect flow with the flag on | in progress: Space scope, per-DID allowlist, `/connect/comail`, settings card and Space reader shipped; live read blocked on OAuth consent and the Space type |
+| C1 | Comail access spike (Phase 6) | hardest external dependency: OAuth scope, space type, SDK, connect UI | one real message read through the connect flow with the flag on | done: Space scope, per-DID allowlist, `/connect/comail`, settings card, Space reader, and a live read of 5 real mail records from `at:space/did:plc:aq7owa5y7ndc2hzjz37wy7ma/email.atmos.mailbox/primary` |
 | C2 | Ranker core (Phase 1) | core product value | beats baseline on precision@10; shadow logs clean | core done: example bank, retrieval, bounded prompt, response parsing, cache, signals; model adapter and shadow run pending |
 | C3 | Reader UI (Phase 2) | large but well understood | mobile smoke test; durable actions | not started; needs the signal store |
 | C4 | Write-back (Phase 3) | destructive, needs care | idempotent delete/untag with undo verified | core done: verified untag/delete in `lib/reader/actions.ts`; durable job queue and undo pending |
