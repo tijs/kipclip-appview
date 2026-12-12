@@ -253,8 +253,9 @@ const STOPWORDS = new Set(
 );
 
 function tokens(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z0-9][a-z0-9'+#.-]*/g) ?? [])
-    .filter((word) => word.length > 1 && !STOPWORDS.has(word));
+  const matches = text.toLowerCase().match(/[a-z0-9][a-z0-9'+#.-]*/g);
+  if (!matches) return [];
+  return matches.filter((word) => word.length > 1 && !STOPWORDS.has(word));
 }
 
 /**

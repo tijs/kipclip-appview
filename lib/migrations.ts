@@ -4,6 +4,7 @@
 
 import { db } from "./db.ts";
 import { MIRROR_MIGRATIONS } from "../mirror/schema.ts";
+import { READER_SCHEMA_SQL } from "./reader/store.ts";
 
 // Migration tracking table
 const MIGRATIONS_TABLE = `
@@ -112,6 +113,11 @@ const NON_MIRROR_MIGRATIONS: Array<{
       ALTER TABLE import_jobs ADD COLUMN failed_baseline INTEGER NOT NULL DEFAULT 0;
       UPDATE import_jobs SET imported_baseline = imported, failed_baseline = failed
     `,
+  },
+  {
+    version: "019",
+    description: "Create reader learning tables",
+    sql: READER_SCHEMA_SQL,
   },
 ];
 
