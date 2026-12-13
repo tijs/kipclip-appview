@@ -3,11 +3,13 @@
  */
 import { assertEquals, assertRejects } from "@std/assert";
 import {
+  addBookmarkTag,
   type BookmarkRef,
   deleteBookmark,
   ReaderActionError,
   type ReaderSession,
   removeBookmarkTag,
+  saveBookmark,
 } from "../lib/reader/actions.ts";
 
 const DID = "did:plc:abcdefghijklmnopqrstuvwx";
@@ -45,6 +47,20 @@ class FakePds implements ReaderSession {
         record
           ? Response.json({ cid: record.cid, value: record.value })
           : new Response(null, { status: 400 }),
+      );
+    }
+    if (path === "createRecord") {
+      this.revision++;
+      const newRkey = "3knew";
+      this.records.set(newRkey, {
+        cid: `cid-${this.revision}`,
+        value: body.record,
+      });
+      return Promise.resolve(
+        Response.json({
+          uri: `at://${DID}/${body.collection}/${newRkey}`,
+          cid: `cid-${this.revision}`,
+        }),
       );
     }
     if (path === "putRecord") {
@@ -163,4 +179,51 @@ Deno.test("invalid identifiers are rejected before any request", async () => {
     ReaderActionError,
   );
   assertEquals(pds.calls.length, 0);
+});
+
+Deno.test("saving a bookmark is verified by reading it back", async () => {
+  const pds = new FakePds();
+  const saved = await saveBookmark(pds, COLLECTION, {
+    subject: "https://a.test/article",
+    tags: ["toread", "toread", " "],
+    createdAt: "2026-01-01T00:00:00Z",
+  });
+  assertEquals(saved.status, "created");
+  assertEquals(saved.rkey, "3knew");
+  assertEquals(pds.records.get("3knew")?.value.tags, ["toread"]);
+  assertEquals(pds.calls.map((call) => call.path), [
+    "createRecord",
+    "getRecord",
+  ]);
+});
+
+Deno.test("a save that cannot be read back is an error", async () => {
+  const pds = new FakePds();
+  const original = pds.makeRequest.bind(pds);
+  pds.makeRequest = (method, url, init) => {
+    const path = new URL(url).pathname.split(".").pop()!;
+    if (path === "getRecord") {
+      return Promise.resolve(new Response(null, { status: 400 }));
+    }
+    return original(method, url, init);
+  };
+  const error = await assertRejects(
+    () =>
+      saveBookmark(pds, COLLECTION, {
+        subject: "https://a.test/article",
+        tags: ["toread"],
+      }),
+    ReaderActionError,
+  );
+  assertEquals(error.code, "unavailable");
+});
+
+Deno.test("adding a tag to an existing bookmark updates and verifies it", async () => {
+  const pds = new FakePds();
+  pds.seed(REF.rkey, { subject: "https://a.test/", tags: ["swift"] });
+  assertEquals(await addBookmarkTag(pds, REF, "toread"), { status: "updated" });
+  assertEquals(pds.records.get(REF.rkey)?.value.tags, ["swift", "toread"]);
+  assertEquals(await addBookmarkTag(pds, REF, "toread"), {
+    status: "unchanged",
+  });
 });

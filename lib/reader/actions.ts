@@ -217,3 +217,147 @@ export async function deleteBookmark(
   }
   return { status: "deleted" };
 }
+
+export interface SaveBookmarkInput {
+  subject: string;
+  tags: string[];
+  createdAt?: string;
+}
+
+export interface SavedBookmark {
+  status: "created";
+  rkey: string;
+  uri: string;
+  cid: string;
+  value: Record<string, unknown>;
+}
+
+function cleanTags(tags: string[]): string[] {
+  if (!Array.isArray(tags)) {
+    throw new ReaderActionError("invalid", "invalid tags");
+  }
+  const cleaned = tags
+    .filter((tag): tag is string => typeof tag === "string")
+    .map((tag) => tag.trim())
+    .filter((tag) => tag.length > 0 && tag.length <= 64);
+  return [...new Set(cleaned)];
+}
+
+/**
+ * Create a bookmark and verify it by reading it back.
+ *
+ * The record is durable on the PDS before this returns; a mirror update or
+ * annotation write is the caller's job and must never be reported as the save.
+ */
+export async function saveBookmark(
+  session: ReaderSession,
+  collection: string,
+  input: SaveBookmarkInput,
+): Promise<SavedBookmark> {
+  if (!NSID_RE.test(collection ?? "")) {
+    throw new ReaderActionError("invalid", "invalid collection");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(input.subject);
+  } catch {
+    throw new ReaderActionError("invalid", "invalid url");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ReaderActionError("invalid", "invalid url");
+  }
+  const tags = cleanTags(input.tags);
+  const createdAt = input.createdAt ?? new Date().toISOString();
+  let response: Response;
+  try {
+    response = await session.makeRequest(
+      "POST",
+      xrpc(session, "createRecord"),
+      {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repo: session.did,
+          collection,
+          record: { subject: input.subject, createdAt, tags },
+        }),
+      },
+    );
+  } catch {
+    throw new ReaderActionError("unavailable", "bookmark save failed");
+  }
+  if (response.status === 401 || response.status === 403) {
+    throw new ReaderActionError(
+      "unauthorized",
+      "bookmark write was not granted",
+    );
+  }
+  if (!response.ok) {
+    throw new ReaderActionError("unavailable", "bookmark save failed");
+  }
+  const body = await response.json().catch(() => null);
+  const uri = body && typeof body.uri === "string" ? body.uri : "";
+  const cid = body && typeof body.cid === "string" ? body.cid : "";
+  const rkey = uri.split("/").pop() ?? "";
+  if (!rkey || !cid) {
+    throw new ReaderActionError(
+      "invalid",
+      "bookmark save response was invalid",
+    );
+  }
+  const readback = await getRecord(session, { rkey, collection });
+  const readTags = readback?.value.tags;
+  if (
+    !readback || readback.value.subject !== input.subject ||
+    !Array.isArray(readTags) ||
+    !tags.every((tag) => readTags.includes(tag))
+  ) {
+    throw new ReaderActionError(
+      "unavailable",
+      "bookmark save could not be verified",
+    );
+  }
+  return {
+    status: "created",
+    rkey,
+    uri,
+    cid,
+    value: readback.value,
+  };
+}
+
+/** Add one tag to an existing bookmark and verify it by reading it back. */
+export async function addBookmarkTag(
+  session: ReaderSession,
+  ref: BookmarkRef,
+  tag: string,
+): Promise<{ status: "missing" | "unchanged" | "updated" }> {
+  validate(ref);
+  if (!tag || typeof tag !== "string") {
+    throw new ReaderActionError("invalid", "invalid tag");
+  }
+  const current = await getRecord(session, ref);
+  if (!current) return { status: "missing" };
+  const tags = current.value.tags;
+  if (
+    !Array.isArray(tags) || !tags.every((entry) => typeof entry === "string")
+  ) {
+    throw new ReaderActionError("invalid", "bookmark tags were invalid");
+  }
+  if (tags.includes(tag)) return { status: "unchanged" };
+  await write(session, "putRecord", {
+    repo: session.did,
+    collection: ref.collection,
+    rkey: ref.rkey,
+    record: { ...current.value, tags: [...tags, tag] },
+    swapRecord: current.cid,
+  });
+  const after = await getRecord(session, ref);
+  const afterTags = after?.value.tags;
+  if (!Array.isArray(afterTags) || !afterTags.includes(tag)) {
+    throw new ReaderActionError(
+      "unavailable",
+      "tag addition could not be verified",
+    );
+  }
+  return { status: "updated" };
+}

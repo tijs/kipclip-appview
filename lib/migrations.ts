@@ -7,6 +7,7 @@ import { MIRROR_MIGRATIONS } from "../mirror/schema.ts";
 import { READER_SCHEMA_SQL } from "./reader/store.ts";
 import { READER_JOB_SCHEMA_SQL } from "./reader/jobs.ts";
 import { READER_RANKING_SCHEMA_SQL } from "./reader/rankings.ts";
+import { READER_GATE_SCHEMA_SQL } from "./reader/autosave.ts";
 
 // Migration tracking table
 const MIGRATIONS_TABLE = `
@@ -130,6 +131,11 @@ const NON_MIRROR_MIGRATIONS: Array<{
     version: "021",
     description: "Cache reader ranking decisions",
     sql: READER_RANKING_SCHEMA_SQL,
+  },
+  {
+    version: "022",
+    description: "Log reader auto-save gate decisions",
+    sql: READER_GATE_SCHEMA_SQL,
   },
 ];
 
