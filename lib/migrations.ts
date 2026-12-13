@@ -5,6 +5,7 @@
 import { db } from "./db.ts";
 import { MIRROR_MIGRATIONS } from "../mirror/schema.ts";
 import { READER_SCHEMA_SQL } from "./reader/store.ts";
+import { READER_JOB_SCHEMA_SQL } from "./reader/jobs.ts";
 
 // Migration tracking table
 const MIGRATIONS_TABLE = `
@@ -118,6 +119,11 @@ const NON_MIRROR_MIGRATIONS: Array<{
     version: "019",
     description: "Create reader learning tables",
     sql: READER_SCHEMA_SQL,
+  },
+  {
+    version: "020",
+    description: "Create the reader action job queue",
+    sql: READER_JOB_SCHEMA_SQL,
   },
 ];
 

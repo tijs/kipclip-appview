@@ -64,8 +64,8 @@ for (const scenario of ["lazy", "eager", "gc-failure"]) {
       assertEquals(result.scenario, scenario);
       assertEquals(result.events, ["migrations-complete", "webhook-gc"]);
       assertEquals(result.intervals, [60000, 1234]);
-      // Two declared migrations share version005; nineteen unique versions apply.
-      assertEquals(result.migrations, 19);
+      // Two declared migrations share version005; twenty unique versions apply.
+      assertEquals(result.migrations, 20);
     } finally {
       await Deno.remove(tmp, { recursive: true });
     }

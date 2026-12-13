@@ -1,5 +1,9 @@
 /**
  * News reader API: reader actions backed by verified PDS writes.
+ *
+ * Read/skip/less are written to the durable job queue first and then drained
+ * inline for a fast response. If the write cannot finish, the job stays
+ * queued for retry instead of being lost.
  */
 import type { App } from "../../lib/http-app.ts";
 import {
@@ -20,7 +24,15 @@ import {
   readerError,
   validateReaderActionRequest,
 } from "../../shared/reader-contract.ts";
-import { performReaderAction } from "../../lib/reader/service.ts";
+import {
+  performReaderAction,
+  type ReaderActionResult,
+} from "../../lib/reader/service.ts";
+import {
+  enqueueReaderAction,
+  getReaderJob,
+  processReaderJobs,
+} from "../../lib/reader/jobs.ts";
 
 export function registerReaderRoutes(app: App<any>): App<any> {
   app = app.post("/api/reader/actions", async (ctx) => {
@@ -38,38 +50,85 @@ export function registerReaderRoutes(app: App<any>): App<any> {
       if (!request) {
         return Response.json(
           readerError("Invalid request", "invalid_request"),
-          {
-            status: 400,
-          },
+          { status: 400 },
         );
       }
       const { rkey, action } = request;
-      const uri = `at://${session.did}/${BOOKMARK_COLLECTION}/${rkey}`;
-      const result = await performReaderAction({
-        db,
-        session,
+      const apply = (jobRkey: string, jobAction: typeof action) =>
+        performReaderAction({
+          db,
+          session,
+          did: session.did,
+          collection: BOOKMARK_COLLECTION,
+          syncMirror: async (change) => {
+            const uri = `at://${session.did}/${BOOKMARK_COLLECTION}/${jobRkey}`;
+            if (change.deleted === true) {
+              await deleteMirrorBookmark(uri, session.did);
+              return;
+            }
+            await upsertBookmarkRecord(session.did, {
+              uri,
+              cid: change.cid,
+              value: change.value,
+            });
+          },
+        }, { rkey: jobRkey, action: jobAction });
+
+      if (action === "open") {
+        const result = await apply(rkey, action);
+        return setSessionCookie(
+          Response.json({
+            version: READER_API_VERSION,
+            success: true,
+            ...result,
+          }),
+          setCookieHeader,
+        );
+      }
+
+      const jobId = await enqueueReaderAction(db, {
         did: session.did,
+        rkey,
         collection: BOOKMARK_COLLECTION,
-        syncMirror: async (change) => {
-          if (change.deleted === true) {
-            await deleteMirrorBookmark(uri, session.did);
-            return;
-          }
-          await upsertBookmarkRecord(session.did, {
-            uri,
-            cid: change.cid,
-            value: change.value,
-          });
+        action,
+      });
+      const results = new Map<number, ReaderActionResult>();
+      await processReaderJobs(db, {
+        did: session.did,
+        limit: 5,
+        run: async (job) => {
+          results.set(
+            job.id,
+            await apply(job.rkey, job.action as typeof action),
+          );
         },
-      }, { rkey, action });
-      return setSessionCookie(
-        Response.json({
-          version: READER_API_VERSION,
-          success: true,
-          ...result,
-        }),
-        setCookieHeader,
-      );
+      });
+      const job = await getReaderJob(db, jobId);
+      const result = results.get(jobId);
+      if (result) {
+        return setSessionCookie(
+          Response.json({
+            version: READER_API_VERSION,
+            success: true,
+            ...result,
+          }),
+          setCookieHeader,
+        );
+      }
+      if (job?.status === "pending" || job?.status === "running") {
+        return setSessionCookie(
+          Response.json({
+            version: READER_API_VERSION,
+            success: true,
+            action,
+            queued: true,
+          }),
+          setCookieHeader,
+        );
+      }
+      return Response.json(readerError("Reader action failed"), {
+        status: 502,
+      });
     } catch (error) {
       if (error instanceof ReaderActionError) {
         const status = error.code === "unauthorized"
