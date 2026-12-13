@@ -1,6 +1,6 @@
 # Reader redesign: from card voter to newsreader
 
-Status: design settled, implementation not started.
+Status: design settled, implementation in progress on `feat/news-reader`.
 Scope: this is a feature of the Kipclip appview, replacing the standalone
 news recommender. All production runtime code is TypeScript in this workspace.
 The Python prototype lives in the separate `kipclip-news-recommender`
@@ -89,10 +89,10 @@ below are detailed specs; execute them in this order.
 | --- | --- | --- | --- | --- |
 | C0 | Harness seed (Phase 0) | cheap, and every ranking decision depends on it | baseline numbers on the frozen holdout | done: `lib/reader/evaluation.ts`, `scripts/reader-eval.ts`; baseline run on 393 real rows (8 splits) |
 | C1 | Comail access spike (Phase 6) | hardest external dependency: OAuth scope, space type, SDK, connect UI | one real message read through the connect flow with the flag on | done: Space scope, per-DID allowlist, `/connect/comail`, settings card, Space reader, and a live read of 5 real mail records from `at:space/did:plc:aq7owa5y7ndc2hzjz37wy7ma/email.atmos.mailbox/primary` |
-| C2 | Ranker core (Phase 1) | core product value | beats baseline on precision@10; shadow logs clean | core done: example bank, retrieval, bounded prompt, response parsing, cache, signals; model adapter and shadow run pending |
-| C3 | Reader UI (Phase 2) | large but well understood | mobile smoke test; durable actions | partial: reading list opens a mobile-first detail view with read/skip/less/open, swipe on rows and the action API; ranked ordering pending |
+| C2 | Ranker core (Phase 1) | core product value | beats baseline on precision@10; shadow logs clean | core done: example bank, retrieval, bounded prompt, response parsing, cached rankings, signals, llama.cpp adapter and ranking worker; shadow run on real mail pending |
+| C3 | Reader UI (Phase 2) | large but well understood | mobile smoke test; durable actions | partial: reading list opens a mobile-first detail view with read/skip/less/open, swipe on rows, the action API and ranked ordering from cached calibrated scores; mobile smoke test pending |
 | C4 | Write-back (Phase 3) | destructive, needs care | idempotent delete/untag with undo verified | done: verified untag/delete, action service and route, durable queue with retry/recovery, undo toast for dismissals |
-| C5 | Auto-save gate (Phase 4) | depends on C2 and C4 | shadow precision at or above 80% | core done: calibration, exploration and the gate in `lib/reader/`; shadow mode pending |
+| C5 | Auto-save gate (Phase 4) | depends on C2 and C4 | shadow precision at or above 80% | core done: calibration, exploration, the gate, durable shadow decisions and precision in `lib/reader/`; real-mail shadow precision pending |
 | C6 | Social signal (Phase 5) | additive | no precision loss; toggle restores | data path done: agreement weighting plus follow and public-bookmark ingestion (`lib/social/`); ranking integration pending |
 | C7 | iOS contract (Phase 7) | integration last | versioned contract; no purchase CTA | done: `shared/reader-contract.ts` with validation, wired into the reader route |
 | C8 | Offline fine-tuning (Phase 8) | only after plateau | beats weights-free on the holdout | not started |
