@@ -29,6 +29,10 @@ import { buildReaderList, parseReaderCursor } from "../../lib/reader/list.ts";
 import { listLatestRankings } from "../../lib/reader/rankings.ts";
 import { latestLabels } from "../../lib/reader/store.ts";
 import {
+  deleteAllLearningData,
+  exportLearningData,
+} from "../../lib/reader/learning.ts";
+import {
   getMirrorPreferences,
   listAllBookmarks,
 } from "../../mirror/queries.ts";
@@ -81,6 +85,49 @@ export function registerReaderRoutes(app: App<any>): App<any> {
       });
     }
   });
+  app = app.get("/api/learning/export", async (ctx) => {
+    try {
+      const { session, setCookieHeader, error } = await getSessionFromRequest(
+        ctx.req,
+      );
+      if (!session) return createAuthErrorResponse(error);
+      const data = await exportLearningData(db, session.did);
+      return setSessionCookie(
+        Response.json(data, {
+          headers: {
+            "Content-Disposition":
+              'attachment; filename="kipclip-learning-export.json"',
+          },
+        }),
+        setCookieHeader,
+      );
+    } catch (err) {
+      console.error("Error exporting learning data:", err);
+      return Response.json(readerError("Learning data export failed"), {
+        status: 500,
+      });
+    }
+  });
+
+  app = app.delete("/api/learning", async (ctx) => {
+    try {
+      const { session, setCookieHeader, error } = await getSessionFromRequest(
+        ctx.req,
+      );
+      if (!session) return createAuthErrorResponse(error);
+      const deleted = await deleteAllLearningData(db, session.did);
+      return setSessionCookie(
+        Response.json({ version: READER_API_VERSION, success: true, deleted }),
+        setCookieHeader,
+      );
+    } catch (err) {
+      console.error("Error deleting learning data:", err);
+      return Response.json(readerError("Learning data delete failed"), {
+        status: 500,
+      });
+    }
+  });
+
   app = app.post("/api/reader/actions", async (ctx) => {
     try {
       const { session, setCookieHeader, error } = await getSessionFromRequest(
