@@ -22,8 +22,16 @@ import { ReaderActionError } from "../../lib/reader/actions.ts";
 import {
   READER_API_VERSION,
   readerError,
+  type ReaderListResponse,
   validateReaderActionRequest,
 } from "../../shared/reader-contract.ts";
+import { buildReaderList, parseReaderCursor } from "../../lib/reader/list.ts";
+import { listLatestRankings } from "../../lib/reader/rankings.ts";
+import { latestLabels } from "../../lib/reader/store.ts";
+import {
+  getMirrorPreferences,
+  listAllBookmarks,
+} from "../../mirror/queries.ts";
 import {
   performReaderAction,
   type ReaderActionResult,
@@ -35,6 +43,44 @@ import {
 } from "../../lib/reader/jobs.ts";
 
 export function registerReaderRoutes(app: App<any>): App<any> {
+  app = app.get("/api/reader", async (ctx) => {
+    try {
+      const { session, setCookieHeader, error } = await getSessionFromRequest(
+        ctx.req,
+      );
+      if (!session) return createAuthErrorResponse(error);
+      const url = new URL(ctx.req.url);
+      const sort = url.searchParams.get("sort") === "new" ? "new" : "rank";
+      const offset = parseReaderCursor(url.searchParams.get("cursor"));
+      const limit = Number(url.searchParams.get("limit") ?? "");
+      const [bookmarks, rankings, labels, preferences] = await Promise.all([
+        listAllBookmarks(session.did),
+        listLatestRankings(db, session.did),
+        latestLabels(db, session.did),
+        getMirrorPreferences(session.did),
+      ]);
+      const page = buildReaderList({
+        bookmarks,
+        rankings,
+        labels,
+        readingListTag: preferences?.readingListTag ?? "toread",
+        sort,
+        offset,
+        limit: Number.isFinite(limit) ? limit : undefined,
+      });
+      const body: ReaderListResponse = {
+        version: READER_API_VERSION,
+        items: page.items,
+        cursor: page.nextOffset === null ? null : String(page.nextOffset),
+      };
+      return setSessionCookie(Response.json(body), setCookieHeader);
+    } catch (err) {
+      console.error("Error in reader list:", err);
+      return Response.json(readerError("Reader list failed"), {
+        status: 500,
+      });
+    }
+  });
   app = app.post("/api/reader/actions", async (ctx) => {
     try {
       const { session, setCookieHeader, error } = await getSessionFromRequest(

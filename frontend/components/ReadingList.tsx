@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Key, PointerEvent as ReactPointerEvent } from "react";
 import { useApp } from "../context/AppContext.tsx";
 import { type DateFormatOption, formatDate } from "../../shared/date-format.ts";
@@ -7,7 +7,7 @@ import { useMarkAsRead } from "../hooks/useMarkAsRead.ts";
 import { toast } from "sonner";
 import { Tag } from "./Tag.tsx";
 import { type ReaderAction, ReaderDetail } from "./ReaderDetail.tsx";
-import { apiPost } from "../utils/api.ts";
+import { apiGet, apiPost } from "../utils/api.ts";
 
 function ReadingListCard(
   { bookmark, dateFormat, onMarkAsRead, onOpen, onSwipe }: {
@@ -279,6 +279,48 @@ export function ReadingList() {
     addBookmark,
   } = useApp();
   const [detail, setDetail] = useState<EnrichedBookmark | null>(null);
+  const [rankingOrder, setRankingOrder] = useState<Map<string, number>>(
+    new Map(),
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    apiGet("/api/reader?sort=rank&limit=500")
+      .then((response) => response.ok ? response.json() : null)
+      .then((body) => {
+        if (cancelled || !body || !Array.isArray(body.items)) return;
+        const order = new Map<string, number>();
+        for (const item of body.items) {
+          if (item && typeof item.id === "string") {
+            order.set(
+              item.id,
+              typeof item.calibrated === "number"
+                ? item.calibrated
+                : typeof item.score === "number"
+                ? item.score
+                : -1,
+            );
+          }
+        }
+        setRankingOrder(order);
+      })
+      .catch(() => {
+        // The list still works newest-first when rankings are unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const displayedReadingList = useMemo(() => {
+    if (rankingOrder.size === 0) return filteredReadingList;
+    const rankOf = (bookmark: EnrichedBookmark) =>
+      rankingOrder.get(bookmark.uri.split("/").pop() ?? "") ?? -1;
+    return [...filteredReadingList].sort((a, b) =>
+      rankOf(b) - rankOf(a) ||
+      (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+    );
+  }, [filteredReadingList, rankingOrder]);
 
   async function undoDismiss(bookmark: EnrichedBookmark) {
     try {
@@ -465,7 +507,7 @@ export function ReadingList() {
             )
             : (
               <div className="space-y-4">
-                {filteredReadingList.map((bookmark) => (
+                {displayedReadingList.map((bookmark) => (
                   <ReadingListCard
                     key={bookmark.uri}
                     bookmark={bookmark}
