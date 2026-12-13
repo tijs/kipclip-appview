@@ -276,8 +276,25 @@ export function ReadingList() {
     setReadingListSearchQuery,
     updateBookmark,
     deleteBookmark,
+    addBookmark,
   } = useApp();
   const [detail, setDetail] = useState<EnrichedBookmark | null>(null);
+
+  async function undoDismiss(bookmark: EnrichedBookmark) {
+    try {
+      const response = await apiPost("/api/bookmarks", {
+        url: bookmark.subject,
+        tags: bookmark.tags ?? [],
+      });
+      if (!response.ok) throw new Error("Could not restore bookmark");
+      const data = await response.json();
+      if (data?.bookmark) addBookmark(data.bookmark);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not restore bookmark",
+      );
+    }
+  }
 
   async function performAction(
     bookmark: EnrichedBookmark,
@@ -299,6 +316,16 @@ export function ReadingList() {
         });
       } else {
         deleteBookmark(bookmark.uri);
+        toast("Dismissed", {
+          description: bookmark.title || bookmark.subject,
+          duration: 6_000,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void undoDismiss(bookmark);
+            },
+          },
+        });
       }
       return true;
     } catch (error) {
