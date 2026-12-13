@@ -105,6 +105,11 @@ fallback keeps the product shippable.
 - C0 and C1 touch different code and can run in parallel.
 - Each checkpoint produces a Kiem note with the evidence (test output, live
 read, measurement), so the next session can resume without re-deriving it.
+- 2026-12-13: after re-consent against the new PDS, the real-mailbox shadow
+  run read 5 messages, extracted 37 candidates and ranked all 37 with 0 model
+  failures (llama.cpp Qwen3-1.7B on the Kipclip box). Gate decisions were
+  logged in shadow only; precision is pending feedback (0 labelled samples),
+  so live saves stay disabled until calibration has enough scored labels.
 
 ## Cross-cutting rules
 
