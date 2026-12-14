@@ -41,6 +41,7 @@ export interface RankingInput {
   title?: string;
   modelId: string;
   promptKey: string;
+  baselineScore?: number | null;
   rawScore: number;
   calibrated?: number | null;
   reason?: string;
@@ -52,6 +53,7 @@ export interface StoredRanking {
   title: string;
   modelId: string;
   promptKey: string;
+  baselineScore?: number | null;
   rawScore: number;
   calibrated: number | null;
   reason: string;
@@ -101,11 +103,12 @@ export async function saveRanking(
   await db.execute({
     sql: `INSERT INTO reader_rankings
       (did, article_url, article_title, model_id, prompt_key, raw_score,
-       calibrated, reason, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       calibrated, reason, created_at, updated_at,baseline_score)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?)
       ON CONFLICT(did, article_url, model_id, prompt_key) DO UPDATE SET
         article_title = excluded.article_title,
         raw_score = excluded.raw_score,
+        baseline_score=excluded.baseline_score,
         calibrated = excluded.calibrated,
         reason = excluded.reason,
         updated_at = excluded.updated_at`,
@@ -120,6 +123,7 @@ export async function saveRanking(
       bounded(input.reason, MAX_REASON),
       at,
       at,
+      input.baselineScore ?? null,
     ],
   });
 }
@@ -134,6 +138,7 @@ function toRanking(row: unknown[]): StoredRanking {
     calibrated: typeof row[5] === "number" ? row[5] : null,
     reason: String(row[6] ?? ""),
     updatedAt: String(row[7]),
+    baselineScore: typeof row[8] === "number" ? row[8] : null,
   };
 }
 
@@ -145,7 +150,7 @@ export async function listLatestRankings(
   requireDid(did);
   const result = await db.execute({
     sql: `SELECT article_url, article_title, model_id, prompt_key,
-        raw_score, calibrated, reason, updated_at
+        raw_score, calibrated, reason, updated_at,baseline_score
       FROM (
         SELECT *, ROW_NUMBER() OVER (
           PARTITION BY article_url ORDER BY updated_at DESC, id DESC
@@ -210,7 +215,7 @@ export async function exportRankings(
   requireDid(did);
   const result = await db.execute({
     sql: `SELECT article_url, article_title, model_id, prompt_key, raw_score,
-        calibrated, reason, created_at, updated_at
+        calibrated, reason, created_at, updated_at,baseline_score
       FROM reader_rankings WHERE did = ? ORDER BY updated_at DESC, id DESC`,
     args: [did],
   });
@@ -224,5 +229,6 @@ export async function exportRankings(
     reason: row[6],
     createdAt: row[7],
     updatedAt: row[8],
+    baselineScore: row[9],
   }));
 }

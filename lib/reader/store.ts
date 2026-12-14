@@ -51,6 +51,7 @@ const MAX_LIMIT = 5_000;
 export type SignalLabel = "positive" | "negative" | "neutral" | "impression";
 
 export interface SignalInput {
+  baselineScore?: number | null;
   rating?: ReaderRating;
   url: string;
   title?: string;
@@ -61,6 +62,8 @@ export interface SignalInput {
 }
 
 export interface StoredSignal {
+  rating?: ReaderRating;
+  baselineScore?: number | null;
   url: string;
   title: string;
   action: ReaderAction;
@@ -114,14 +117,16 @@ export async function recordSignal(
     title: bounded(input.title, MAX_TITLE),
     action: input.action,
     label: signal.label,
+    rating: input.rating,
+    baselineScore: input.baselineScore ?? null,
     score,
     modelVersion: bounded(input.modelVersion, MAX_MODEL_VERSION) || null,
     at: isoNow(input.at),
   };
   await db.execute({
     sql: `INSERT INTO reader_signals
-      (did, article_url, article_title, action, label, score, model_version, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      (did, article_url, article_title, action, label, score, model_version, created_at,rating,baseline_score)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?,?,?)`,
     args: [
       did,
       stored.url,
@@ -131,6 +136,8 @@ export async function recordSignal(
       stored.score,
       stored.modelVersion,
       stored.at,
+      stored.rating ?? null,
+      stored.baselineScore ?? null,
     ],
   });
   return stored;
@@ -148,7 +155,7 @@ export async function listSignals(
     : Math.max(1, Math.min(Math.trunc(limit), MAX_LIMIT));
   const result = await db.execute({
     sql:
-      `SELECT article_url, article_title, action, label, score, model_version, created_at
+      `SELECT article_url, article_title, action, label, score, model_version, created_at,rating,baseline_score
       FROM reader_signals WHERE did = ?
       ORDER BY created_at DESC, id DESC LIMIT ?`,
     args: [did, count],
@@ -161,6 +168,8 @@ export async function listSignals(
     score: typeof row[4] === "number" ? row[4] : null,
     modelVersion: typeof row[5] === "string" ? row[5] : null,
     at: String(row[6]),
+    rating: row[7] === "up" || row[7] === "down" ? row[7] : undefined,
+    baselineScore: typeof row[8] === "number" ? row[8] : null,
   }));
 }
 

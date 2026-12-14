@@ -23,6 +23,7 @@ export interface LearningExport {
   signals: Awaited<ReturnType<typeof listSignals>>;
   rankings: Record<string, unknown>[];
   gateDecisions: Record<string, unknown>[];
+  discoveries: unknown[][];
   suggestions: unknown[][];
   publications: unknown[][];
   jobs: unknown[][];
@@ -47,6 +48,11 @@ export async function exportLearningData(
     exportedAt: now ?? new Date().toISOString(),
     preferences,
     run: await pilot(db, did),
+    discoveries: (await db.execute({
+      sql:
+        "SELECT article_url,rkey,saved_at FROM reader_discoveries WHERE did=?",
+      args: [did],
+    })).rows,
     suggestions: (await db.execute({
       sql:
         "SELECT article_url,ranking_id,preview_title,description,image FROM reader_suggestions WHERE did=?",
@@ -85,6 +91,7 @@ export async function deleteAllLearningData(
         "reader_runs",
         "reader_action_jobs",
         "reader_suggestions",
+        "reader_discoveries",
         "reader_signals",
         "reader_rankings",
         "reader_gate_decisions",

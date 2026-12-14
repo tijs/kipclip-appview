@@ -1,5 +1,6 @@
 /** One scheduled, consent-bound ranking batch. Defaults to private shadow mode. */
 import "../runtime/deno/install.ts";
+import { READER_MODEL } from "../lib/reader/progress.ts";
 import { getOAuth, initOAuth } from "../lib/oauth-config.ts";
 import { comailReaderEnabledFor, comailSpaceType } from "../lib/comail.ts";
 import { mailSession } from "../lib/comail/auth.ts";
@@ -43,7 +44,7 @@ import { getMirrorPreferences, listAllBookmarks } from "../mirror/queries.ts";
 import { normalizeUrlForMatching } from "../shared/url-utils.ts";
 
 const server = "http://127.0.0.1:8093";
-const modelId = "qwen3-1.7b";
+const modelId = READER_MODEL;
 const live = !Deno.args.includes("--shadow") && Deno.args.includes("--live") &&
   Deno.env.get("READER_PUBLIC_SAVES") === "enabled";
 const approved = new Set(
@@ -193,7 +194,7 @@ async function run(did: string, token: string) {
   const scoringAt = new Date().toISOString();
   const signals = await listSignals(db, did, { limit: "all" });
   const samples = signals.filter((s) =>
-    s.modelVersion === modelId && s.score !== null &&
+    s.rating && s.modelVersion === modelId && s.score !== null &&
     (s.label === "positive" || s.label === "negative")
   ).map((s) => ({ score: s.score!, outcome: s.label === "positive" ? 1 : 0 }));
   const calibration = fitIsotonic(samples);
@@ -216,7 +217,9 @@ async function run(did: string, token: string) {
       const previous = prior.get(input.url);
       if (
         !refresh.has(input.url) && previous?.promptKey === input.promptKey &&
-        previous.modelId === modelId && previous.calibrated === input.calibrated
+        previous.modelId === modelId &&
+        previous.baselineScore === input.baselineScore &&
+        previous.calibrated === input.calibrated
       ) return;
       await saveRanking(fenced, did, input);
     },
@@ -241,7 +244,7 @@ async function run(did: string, token: string) {
     await fenced.execute({
       sql:
         `INSERT OR REPLACE INTO reader_suggestions(did,article_url,ranking_id,preview_title,description,image)
-     SELECT did,article_url,id,?,?,? FROM reader_rankings WHERE did=? AND article_url=? AND model_id=? AND prompt_key=?`,
+     SELECT r.did,r.article_url,r.id,?,?,? FROM reader_rankings r WHERE r.did=? AND r.article_url=? AND r.model_id=? AND r.prompt_key=? AND NOT EXISTS (SELECT 1 FROM reader_discoveries d WHERE d.did=r.did AND d.article_url=r.article_url AND d.saved_at IS NOT NULL)`,
       args: [
         card.title || null,
         card.description || null,

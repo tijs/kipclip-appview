@@ -41,6 +41,7 @@ Deno.test("strong signals become examples and neutral ones do not", () => {
       title: "A",
       action: "read",
       label: "positive",
+      rating: "up",
       score: null,
       modelVersion: null,
       at: "2026-01-01T00:00:00Z",
@@ -50,6 +51,7 @@ Deno.test("strong signals become examples and neutral ones do not", () => {
       title: "B",
       action: "less",
       label: "negative",
+      rating: "down",
       score: null,
       modelVersion: null,
       at: "2026-01-02T00:00:00Z",
@@ -64,7 +66,7 @@ Deno.test("strong signals become examples and neutral ones do not", () => {
       at: "2026-01-03T00:00:00Z",
     },
   ]);
-  assertEquals(rows.map((row) => row.label), ["read", "down"]);
+  assertEquals(rows.map((row) => row.label), ["up", "down"]);
 });
 
 Deno.test("candidates are scored, calibrated and cached by prompt", async () => {
@@ -79,7 +81,8 @@ Deno.test("candidates are scored, calibrated and cached by prompt", async () => 
   await recordSignal(db, DID, {
     url: "https://disliked.test/",
     title: "stock market",
-    action: "less",
+    action: "read",
+    rating: "down",
     at: "2026-01-02T00:00:00Z",
   });
 
@@ -107,6 +110,8 @@ Deno.test("candidates are scored, calibrated and cached by prompt", async () => 
   assertEquals(first.map((entry) => entry.calibrated), [0.9, 0.2]);
   const stored = await listLatestRankings(db, DID);
   assertEquals(stored.size, 2);
+  assertEquals((stored.get(candidates[0].url)?.baselineScore ?? 0) > 0, true);
+  assertEquals((stored.get(candidates[1].url)?.baselineScore ?? 0) < 0, true);
   assertEquals(stored.get("https://a.test/swift")?.calibrated, 0.9);
 
   const second = await rankReaderCandidates(db, DID, candidates, {

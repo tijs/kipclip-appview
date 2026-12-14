@@ -30,11 +30,21 @@ to undo on bookmarks. Both remove only the configured reading-list tag, deleting
 a bookmark when no other tags remain. Private suggestion feedback never changes
 a bookmark.
 
-Reader API v3 accepts an optional rating on read only. The worker uses positive
-and negative examples for subsequent scores and calibration. Existing historical
-labels retain their original meaning. After feedback each batch also revisits up
-to twelve outstanding suggestions, oldest first, using their stored titles.
-Refreshing a suggestion cannot publish it or restore a dismissed item.
+Reader API v3 accepts an optional rating on read only. Only explicit thumbs feed
+examples and calibration. Older signals are retained without inferring ratings.
+Test Lab compares the model and keyword baseline by ROC AUC using scores
+recorded before the first vote per URL. The baseline needs an earlier rating to
+learn from. Both up and down votes with paired scores are required. Migration
+025 counts discoveries starting with suggestions still present at upgrade.
+Previously removed suggestions cannot be reconstructed.
+
+Save for later requires confirmation of the public URL and tag, verifies the PDS
+record and consumes the suggestion without adding a rating. It does not enable
+automatic saves. Newsletter previews remain private.
+
+After feedback each batch also revisits up to twelve outstanding suggestions,
+oldest first, using their stored titles. Refreshing a suggestion cannot publish
+it or restore a dismissed item.
 
 ## Services
 

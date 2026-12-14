@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useApp } from "../context/AppContext.tsx";
+import { useEffect, useRef, useState } from "react";
 import { apiGet, apiPost } from "../utils/api.ts";
 import type { ReaderRating } from "../../shared/reader-contract.ts";
 import { ReaderCardContent, readerCardStyle } from "./ReaderCardContent.tsx";
@@ -15,10 +16,56 @@ type Suggestion = {
 };
 const endpoint = "/api/reader/suggestions";
 export function ReaderSuggestions() {
+  const { preferences, addBookmark } = useApp();
+  const [saving, setSaving] = useState(false);
+  const [saveItem, setSaveItem] = useState<Suggestion | null>(null);
+  const [saveError, setSaveError] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const pending = useRef(false);
+  const tag = preferences.readingListTag || "toread";
+  useEffect(() => {
+    const el = dialog.current;
+    if (!saveItem || !el) return;
+    el.showModal();
+    return () => el.close();
+  }, [saveItem]);
+  async function save() {
+    if (!saveItem || pending.current) return;
+    pending.current = true;
+    setSaving(true);
+    setSaveError("");
+    try {
+      const response = await apiPost(endpoint + "/save", {
+        id: saveItem.id,
+        rankedAt: saveItem.rankedAt,
+        url: saveItem.url,
+        tag,
+        confirmPublic: true,
+      });
+      if (response.status === 409) {
+        setSaveError(
+          "This suggestion or reading list has changed. Close and refresh before trying again.",
+        );
+        return;
+      }
+      if (!response.ok) throw Error();
+      const { bookmark } = await response.json();
+      if (!bookmark?.uri) throw Error();
+      addBookmark(bookmark);
+      setItems((previous) => previous.filter((i) => i.url !== saveItem.url));
+      setSaveItem(null);
+      toast("Saved to your reading list");
+    } catch {
+      setSaveError("Could not verify the save. You can try again safely.");
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  }
   const [ratingItem, setRatingItem] = useState<Suggestion | null>(null);
   const [items, setItems] = useState<Suggestion[]>([]);
   useEffect(() => {
-    if (ratingItem) return;
+    if (ratingItem || saveItem) return;
     let active = true;
     const load = () =>
       void apiGet(endpoint).then((r) => r.ok ? r.json() : null).then((data) => {
@@ -30,7 +77,7 @@ export function ReaderSuggestions() {
       active = false;
       globalThis.removeEventListener("focus", load);
     };
-  }, [ratingItem]);
+  }, [ratingItem, saveItem]);
   async function act(item: Suggestion, action: string, rating?: ReaderRating) {
     try {
       const response = await apiPost(endpoint, {
@@ -73,7 +120,17 @@ export function ReaderSuggestions() {
                 href={item.url}
                 onOpen={() => void act(item, "open")}
                 actions={
-                  <div className="relative flex gap-2">
+                  <div className="relative flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="px-2 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 rounded-lg"
+                      onClick={() => {
+                        setSaveError("");
+                        setSaveItem(item);
+                      }}
+                    >
+                      Save for later
+                    </button>
                     <button
                       type="button"
                       className="px-4 py-2 text-sm font-medium text-gray-700 rounded-lg border border-gray-300 hover:bg-gray-50"
@@ -95,6 +152,59 @@ export function ReaderSuggestions() {
           );
         })}
       </div>
+      {saveItem && (
+        <dialog
+          ref={dialog}
+          aria-labelledby="reader-save-title"
+          aria-describedby="reader-save-description"
+          className="fixed inset-0 m-auto max-md:mb-0 w-full max-w-md rounded-t-2xl md:rounded-2xl bg-white text-gray-900 shadow-xl backdrop:bg-black/40"
+          onCancel={(e) => {
+            e.preventDefault();
+            if (!saving) setSaveItem(null);
+          }}
+          onClick={(e) => {
+            if (!saving && e.target === e.currentTarget) setSaveItem(null);
+          }}
+        >
+          <div className="p-5 space-y-4">
+            <h3 id="reader-save-title" className="font-semibold text-lg">
+              Save to your reading list?
+            </h3>
+            <p id="reader-save-description" className="text-sm text-gray-700">
+              This URL and the <strong>{tag}</strong>{" "}
+              tag will be public on your AT Protocol account. Your newsletter
+              and ratings stay private.
+            </p>
+            <p
+              dir="ltr"
+              className="break-all max-h-40 overflow-auto rounded-lg bg-gray-50 p-3 text-sm"
+            >
+              {saveItem.url}
+            </p>
+            {saveError && (
+              <p role="alert" className="text-red-700 text-sm">{saveError}</p>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                className="px-4 py-3 text-sm"
+                onClick={() => setSaveItem(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                className="px-4 py-3 rounded-lg bg-gray-900 text-white text-sm font-medium"
+                onClick={save}
+              >
+                {saving ? "Saving…" : "Save public bookmark"}
+              </button>
+            </div>
+          </div>
+        </dialog>
+      )}
       {ratingItem && (
         <ReaderRatingDialog
           title={ratingItem.title || ratingItem.url}

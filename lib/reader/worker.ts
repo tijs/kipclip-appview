@@ -9,7 +9,7 @@
  */
 import type { DbExecutor } from "../db.ts";
 import { type IsotonicPoint, predictCalibrated } from "./calibration.ts";
-import type { EvalRow } from "./evaluation.ts";
+import { centroidScorer, type EvalRow } from "./evaluation.ts";
 import {
   AnchorIndex,
   buildExampleBank,
@@ -59,13 +59,13 @@ export interface RankedCandidate {
 export function signalsToExampleRows(signals: StoredSignal[]): EvalRow[] {
   const rows: EvalRow[] = [];
   for (const signal of signals) {
-    if (signal.label !== "positive" && signal.label !== "negative") continue;
+    if (!signal.rating) continue;
     rows.push({
       id: signal.url,
       url: signal.url,
       title: signal.title,
       text: signal.title,
-      label: signal.label === "positive" ? "read" : "down",
+      label: signal.rating,
       at: signal.at,
     });
   }
@@ -111,10 +111,15 @@ export async function rankReaderCandidates(
     listSignals(db, did, { limit: "all" }),
     getReaderPreferences(db, did),
   ]);
-  const anchors = new AnchorIndex(
-    buildExampleBank(signalsToExampleRows(signals)),
-    embedder,
-  );
+  const bank = buildExampleBank(signalsToExampleRows(signals));
+  const anchors = new AnchorIndex(bank, embedder);
+  const examples: EvalRow[] = bank.map((e) => ({
+    ...e,
+    text: e.excerpt,
+    label: e.label === "positive" ? "up" : "down",
+  }));
+  const rated = new Set(examples.map((row) => row.url));
+  const baseline = centroidScorer(examples);
   const cache = new MemoryScoreCache();
   for (const [key, value] of await loadRankingCache(db, did, modelId)) {
     cache.set(key, value);
@@ -139,7 +144,19 @@ export async function rankReaderCandidates(
       ? predictCalibrated(calibration, response.score)
       : null;
     if (response) {
+      // Score the same unseen article before its vote. Previously rated URLs
+      // are ineligible for a held-out comparison.
+      const baselineScore = examples.length && !rated.has(item.url)
+        ? baseline({
+          id: item.id,
+          url: item.url,
+          title: item.title,
+          text: item.excerpt ?? "",
+          at: at ?? "",
+        })
+        : null;
       await persist({
+        baselineScore,
         url: item.url,
         title: item.title,
         modelId,

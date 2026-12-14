@@ -343,6 +343,7 @@ export async function addBookmarkTag(
   session: ReaderSession,
   ref: BookmarkRef,
   tag: string,
+  expectedCid?: string,
 ): Promise<{ status: "missing" | "unchanged" | "updated" }> {
   validate(ref);
   if (!tag || typeof tag !== "string") {
@@ -350,13 +351,16 @@ export async function addBookmarkTag(
   }
   const current = await getRecord(session, ref);
   if (!current) return { status: "missing" };
-  const tags = current.value.tags;
+  const tags = current.value.tags ?? [];
   if (
     !Array.isArray(tags) || !tags.every((entry) => typeof entry === "string")
   ) {
     throw new ReaderActionError("invalid", "bookmark tags were invalid");
   }
-  if (tags.includes(tag)) return { status: "unchanged" };
+  if (expectedCid && expectedCid !== current.cid) {
+    throw new ReaderActionError("conflict", "Bookmark changed");
+  }
+  if (tagIncludes(tags, tag)) return { status: "unchanged" };
   await write(session, "putRecord", {
     repo: session.did,
     collection: ref.collection,

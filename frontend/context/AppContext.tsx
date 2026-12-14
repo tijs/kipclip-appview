@@ -433,7 +433,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   function addBookmark(bookmark: EnrichedBookmark) {
     noteMutation();
-    setBookmarks((prev) => [bookmark, ...prev]);
+    setBookmarks((
+      prev,
+    ) => [bookmark, ...prev.filter((b) => b.uri !== bookmark.uri)]);
   }
 
   function updateBookmark(bookmark: EnrichedBookmark) {

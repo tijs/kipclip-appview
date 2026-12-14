@@ -5,6 +5,10 @@
  * flag the user has a reader on/off switch and an inbox connection check; no
  * mail content is returned here.
  */
+import { getBaseUrl } from "../../lib/oauth-config.ts";
+import { readerProgress } from "../../lib/reader/progress.ts";
+import { saveSuggestion } from "../../lib/reader/manual-save.ts";
+import { ReaderActionError } from "../../lib/reader/actions.ts";
 import { validRating } from "../../shared/reader-contract.ts";
 import { disconnectMail, mailSession } from "../../lib/comail/auth.ts";
 import { configurePilot, pilot, sources } from "../../lib/reader/pilot.ts";
@@ -63,6 +67,52 @@ export function registerComailRoutes(app: App<any>): App<any> {
     );
   });
 
+  app = app.get("/api/reader/progress", async (ctx) => {
+    const { session, setCookieHeader } = await getSessionFromRequest(ctx.req);
+    if (!session || !comailReaderEnabledFor(session.did)) {
+      return new Response(null, { status: 404 });
+    }
+    const run = await pilot(db, session.did);
+    return setSessionCookie(
+      Response.json({
+        ...await readerProgress(db, session.did),
+        lastSuccess: run?.lastSuccess ?? null,
+        running: !!run,
+      }, { headers: { "Cache-Control": "private, no-store" } }),
+      setCookieHeader,
+    );
+  });
+  app = app.post("/api/reader/suggestions/save", async (ctx) => {
+    const { session, setCookieHeader } = await getSessionFromRequest(ctx.req);
+    if (!session || !comailReaderEnabledFor(session.did)) {
+      return new Response(null, { status: 404 });
+    }
+    if (ctx.req.headers.get("origin") !== new URL(getBaseUrl()).origin) {
+      return new Response(null, { status: 403 });
+    }
+    const body = await ctx.req.json().catch(() => null);
+    if (
+      !Number.isSafeInteger(body?.id) || typeof body.rankedAt !== "string" ||
+      typeof body.url !== "string" || typeof body.tag !== "string" ||
+      body.confirmPublic !== true
+    ) return new Response(null, { status: 400 });
+    try {
+      const bookmark = await saveSuggestion(session, body);
+      if (!bookmark) throw Error();
+      return setSessionCookie(
+        Response.json({ bookmark }, {
+          headers: { "Cache-Control": "private, no-store" },
+        }),
+        setCookieHeader,
+      );
+    } catch (error) {
+      return new Response(null, {
+        status: error instanceof ReaderActionError && error.code === "conflict"
+          ? 409
+          : 503,
+      });
+    }
+  });
   app = app.get("/api/comail/connection", async (ctx) => {
     const { session, setCookieHeader, error } = await getSessionFromRequest(
       ctx.req,
@@ -226,7 +276,7 @@ export function registerComailRoutes(app: App<any>): App<any> {
     return await db.transaction(async (tx) => {
       const [row] = (await tx.execute({
         sql:
-          `SELECT r.article_url,COALESCE(s.preview_title,r.article_title),r.raw_score,r.model_id FROM reader_suggestions s
+          `SELECT r.article_url,COALESCE(s.preview_title,r.article_title),r.raw_score,r.model_id,r.baseline_score FROM reader_suggestions s
       JOIN reader_rankings r ON s.did=r.did AND s.article_url=r.article_url WHERE s.did=? AND r.id=? AND r.updated_at=?`,
         args: [session.did, body.id, body.rankedAt],
       })).rows;
@@ -235,6 +285,7 @@ export function registerComailRoutes(app: App<any>): App<any> {
         url: String(row[0]),
         title: String(row[1]),
         score: Number(row[2]),
+        baselineScore: typeof row[4] === "number" ? row[4] : null,
         modelVersion: String(row[3]),
         action: body.action,
         rating: body.rating,

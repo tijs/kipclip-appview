@@ -4,6 +4,16 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-14
+
+### Added
+
+- In the Reader pilot, Save for later shows the URL and reading-list tag before
+  you confirm a public bookmark. Existing bookmarks keep their other tags.
+- Test Lab shows suggestions, saves, ratings and how the model ranks articles
+  compared with a keyword baseline. Both use explicit thumbs for learning.
+  Automatic saving stays off.
+
 ## [0.31.1] - 2026-12-14
 
 ### Changed

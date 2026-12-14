@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ReaderProgress } from "./ReaderProgress.tsx";
 import { apiGet, apiPost } from "../utils/api.ts";
 
 interface ComailStatus {
@@ -162,6 +163,7 @@ export function ComailSettings() {
         </p>
       </div>
 
+      {status?.enabled && <ReaderProgress key={status.run ? "on" : "off"} />}
       {error && (
         <p role="alert" className="text-red-700 text-sm">
           {error}

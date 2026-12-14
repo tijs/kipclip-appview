@@ -71,7 +71,8 @@ async function capture(
   ) changed();
   const ranking = input.rankedAt
     ? (await tx.execute({
-      sql: `SELECT article_title,raw_score,model_id FROM reader_rankings
+      sql:
+        `SELECT article_title,raw_score,model_id,baseline_score FROM reader_rankings
     WHERE did=? AND article_url=? AND updated_at=? ORDER BY id DESC LIMIT 1`,
       args: [did, normalized, input.rankedAt],
     })).rows[0]
@@ -87,6 +88,7 @@ async function capture(
       0,
       500,
     ),
+    baselineScore: typeof ranking?.[3] === "number" ? ranking[3] : null,
     score: ranking ? Number(ranking[1]) : null,
     modelVersion: ranking ? String(ranking[2]) : null,
     rankedAt: input.rankedAt ?? null,

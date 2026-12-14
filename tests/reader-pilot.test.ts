@@ -162,6 +162,7 @@ Deno.test("only explicit Lab connect requests mail, verifies the same account, r
       url,
       title: "New",
       rawScore: 91,
+      baselineScore: 0.3,
       modelId: "m",
       promptKey: "p",
     });
@@ -181,6 +182,20 @@ Deno.test("only explicit Lab connect requests mail, verifies the same account, r
       "Preview text",
       "https://cdn.test/photo.jpg",
     ]);
+    assertEquals(
+      (await call("/api/reader/suggestions/save", { ...item, tag: "toread" }))
+        .status,
+      400,
+    );
+    assertEquals(
+      (await call("/api/reader/suggestions/save", {
+        ...item,
+        tag: "toread",
+        url: "https://other.test/",
+        confirmPublic: true,
+      })).status,
+      409,
+    );
     const post = (action: string, rating?: string) =>
       call("/api/reader/suggestions", { ...item, action, rating });
     assertEquals((await post("open", "up")).status, 400);
@@ -189,12 +204,19 @@ Deno.test("only explicit Lab connect requests mail, verifies the same account, r
     assertEquals((await post("read", "up")).status, 409);
     const signals = (await exportLearningData(db, did)).signals;
     assertEquals(signals.map((s) => s.score), [91, 91]);
+    assertEquals(signals.find((s) => s.rating === "up")?.baselineScore, 0.3);
+    const progress = await (await call("/api/reader/progress")).json();
+    assertEquals(
+      [progress.up, progress.down, progress.saved, progress.pending],
+      [1, 0, 0, 0],
+    );
     assertEquals(signals.map((s) => s.label).sort(), [
       "impression",
       "positive",
     ]);
     Deno.env.delete("COMAIL_READER_DIDS");
     assertEquals((await call("/api/reader")).status, 404);
+    assertEquals((await call("/api/reader/progress")).status, 404);
     assertEquals((await connect()).status, 404);
     assertEquals((await call("/api/learning/export")).status, 200);
   } finally {

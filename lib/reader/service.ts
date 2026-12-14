@@ -11,6 +11,7 @@ import {
 import type { ReaderJob } from "./jobs.ts";
 
 export interface ReaderSnapshot {
+  baselineScore?: number | null;
   rating?: import("../../shared/reader-contract.ts").ReaderRating;
   cid: string;
   url: string;

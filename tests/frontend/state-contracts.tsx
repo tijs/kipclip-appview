@@ -693,14 +693,33 @@ Deno.test("Test Lab shows Connected without starting authorization and hides Con
       Response.json(
         path === "/api/comail/status"
           ? { enabled: true, readerOn: true }
+          : path === "/api/reader/progress"
+          ? {
+            discovered: 52,
+            pending: 51,
+            ranked: 143,
+            saved: 1,
+            up: 2,
+            down: 1,
+            paired: 2,
+            model: 0.75,
+            baseline: 0.5,
+            running: true,
+          }
           : { connection: "connected", spaces: 1 },
       ),
     );
   }, React.createElement(ComailSettings));
   try {
-    assertEquals(paths, ["/api/comail/status", "/api/comail/connection"]);
+    assertEquals(paths, [
+      "/api/comail/status",
+      "/api/comail/connection",
+      "/api/reader/progress",
+    ]);
     const rendered = JSON.stringify(view.root.toJSON());
     assertEquals(rendered.includes("Connected"), true);
+    assertEquals(rendered.includes("Keyword baseline"), true);
+    assertEquals(rendered.includes("75%"), true);
     assertEquals(rendered.includes("Connect Comail"), false);
   } finally {
     await view.close();
@@ -852,6 +871,61 @@ Deno.test("reader ratings wait for an explicit choice, Undo cancels and Close is
       ["read", undefined],
       ["read", undefined],
     ]);
+  } finally {
+    await view.close();
+  }
+});
+
+Deno.test("Save for later shows public URL, cancels cleanly and updates the reading list only after confirmation", async () => {
+  const { ReaderSuggestions } = await import(
+    "../../frontend/components/ReaderSuggestions.tsx"
+  );
+  const item = {
+    id: 1,
+    title: "Test",
+    url: "https://example.test/a",
+    rankedAt: "2026-01-01T00:00:00Z",
+  };
+  const posts: any[] = [];
+  const view = await mount((path, init) => {
+    if (init?.method === "POST") {
+      posts.push([path, JSON.parse(String(init.body))]);
+      return Promise.resolve(
+        Response.json({
+          bookmark: { ...bookmark("new"), subject: item.url, tags: ["toread"] },
+        }),
+      );
+    }
+    return Promise.resolve(
+      Response.json({ items: posts.length ? [] : [item] }),
+    );
+  }, React.createElement(ReaderSuggestions));
+  const click = async (label: string) =>
+    await act(async () =>
+      await view.root.root.findAllByType("button").find((b: any) =>
+        b.children.includes(label)
+      ).props.onClick()
+    );
+  try {
+    await click("Save for later");
+    assertEquals(
+      view.root.root.findByType("dialog").findAllByType("p").some((p: any) =>
+        p.children.includes(item.url)
+      ),
+      true,
+    );
+    await click("Cancel");
+    assertEquals(posts, []);
+    await click("Save for later");
+    await click("Save public bookmark");
+    assertEquals(posts, [["/api/reader/suggestions/save", {
+      id: 1,
+      rankedAt: item.rankedAt,
+      url: item.url,
+      tag: "toread",
+      confirmPublic: true,
+    }]]);
+    assertEquals(view.api.bookmarks.map((b) => b.subject), [item.url]);
   } finally {
     await view.close();
   }

@@ -151,6 +151,18 @@ const NON_MIRROR_MIGRATIONS: Array<{
       ALTER TABLE reader_suggestions ADD COLUMN description TEXT;
       ALTER TABLE reader_suggestions ADD COLUMN image TEXT;`,
   },
+  {
+    version: "025",
+    description: "Reader manual saves, explicit votes and paired predictions",
+    sql: [
+      "ALTER TABLE reader_rankings ADD COLUMN baseline_score REAL",
+      "ALTER TABLE reader_signals ADD COLUMN rating TEXT CHECK(rating IN ('up','down'))",
+      "ALTER TABLE reader_signals ADD COLUMN baseline_score REAL",
+      "CREATE TABLE IF NOT EXISTS reader_discoveries (did TEXT NOT NULL,article_url TEXT NOT NULL,rkey TEXT,saved_at TEXT,PRIMARY KEY(did,article_url))",
+      "INSERT OR IGNORE INTO reader_discoveries(did,article_url) SELECT did,article_url FROM reader_suggestions",
+      "CREATE TRIGGER IF NOT EXISTS reader_discovery AFTER INSERT ON reader_suggestions WHEN NOT EXISTS (SELECT 1 FROM reader_discoveries WHERE did=NEW.did AND article_url=NEW.article_url) BEGIN INSERT INTO reader_discoveries(did,article_url) VALUES(NEW.did,NEW.article_url); END",
+    ],
+  },
 ];
 
 // Combined list applied to the primary db.
