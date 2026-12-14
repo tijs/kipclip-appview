@@ -4,6 +4,14 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-14
+
+### Fixed
+
+- Private suggestions refill in place after Read, Skip or Save for later. When
+  fewer than five are available, the open reader checks for new ones every
+  minute.
+
 ## [0.32.0] - 2026-12-14
 
 ### Added

@@ -15,6 +15,22 @@ type Suggestion = {
   image?: string;
 };
 const endpoint = "/api/reader/suggestions";
+const visibleCount = 5;
+
+// Keep the highest ranked five, filling vacated slots without moving other cards.
+function refill(previous: Suggestion[], ranked: Suggestion[]) {
+  const top = ranked.slice(0, visibleCount);
+  const slots = previous.slice(0, top.length).map((old) =>
+    top.find((item) => item.url === old.url)
+  );
+  const incoming = top.filter((item) => !slots.includes(item));
+  return [
+    ...slots.map((item) => item ?? incoming.shift()!),
+    ...incoming,
+    ...ranked.slice(visibleCount),
+  ];
+}
+
 export function ReaderSuggestions() {
   const { preferences, addBookmark } = useApp();
   const [saving, setSaving] = useState(false);
@@ -52,7 +68,7 @@ export function ReaderSuggestions() {
       const { bookmark } = await response.json();
       if (!bookmark?.uri) throw Error();
       addBookmark(bookmark);
-      setItems((previous) => previous.filter((i) => i.url !== saveItem.url));
+      consume(saveItem.url);
       setSaveItem(null);
       toast("Saved to your reading list");
     } catch {
@@ -64,20 +80,50 @@ export function ReaderSuggestions() {
   }
   const [ratingItem, setRatingItem] = useState<Suggestion | null>(null);
   const [items, setItems] = useState<Suggestion[]>([]);
+  const request = useRef(0);
+  const underfilled = useRef(true);
+  useEffect(() => {
+    underfilled.current = items.length < visibleCount;
+  }, [items.length]);
+  const [revision, setRevision] = useState(0);
+  function consume(url: string) {
+    // Invalidate any focus refresh that started before the write completed.
+    request.current++;
+    setItems((previous) =>
+      refill(previous, previous.filter((i) => i.url !== url))
+    );
+    setRevision((value) => value + 1);
+  }
   useEffect(() => {
     if (ratingItem || saveItem) return;
-    let active = true;
-    const load = () =>
-      void apiGet(endpoint).then((r) => r.ok ? r.json() : null).then((data) => {
-        if (active && data) setItems(data.items);
-      }).catch(() => {});
-    load();
-    globalThis.addEventListener("focus", load);
-    return () => {
-      active = false;
-      globalThis.removeEventListener("focus", load);
+    const load = async () => {
+      if (document.hidden) return;
+      const id = ++request.current;
+      try {
+        const response = await apiGet(endpoint);
+        if (!response.ok) return;
+        const { items: ranked } = await response.json();
+        if (id === request.current && Array.isArray(ranked)) {
+          setItems((previous) => refill(previous, ranked));
+        }
+      } catch {
+        // Keep the buffered suggestions until the next refresh.
+      }
     };
-  }, [ratingItem, saveItem]);
+    void load();
+    // Check for new batches only while a slot is empty.
+    const timer = setInterval(() => {
+      if (underfilled.current) void load();
+    }, 60_000);
+    globalThis.addEventListener("focus", load);
+    document.addEventListener("visibilitychange", load);
+    return () => {
+      request.current++;
+      clearInterval(timer);
+      globalThis.removeEventListener("focus", load);
+      document.removeEventListener("visibilitychange", load);
+    };
+  }, [ratingItem, saveItem, revision]);
   async function act(item: Suggestion, action: string, rating?: ReaderRating) {
     try {
       const response = await apiPost(endpoint, {
@@ -88,7 +134,7 @@ export function ReaderSuggestions() {
       });
       if (!response.ok) throw new Error();
       if (action !== "open") {
-        setItems((previous) => previous.filter((i) => i.url !== item.url));
+        consume(item.url);
       }
       return true;
     } catch {
@@ -107,7 +153,7 @@ export function ReaderSuggestions() {
         From your newsletters. Read and Skip leave your bookmarks unchanged.
       </p>
       <div className="space-y-4">
-        {items.slice(0, 5).map((item) => {
+        {items.slice(0, visibleCount).map((item) => {
           const domain = new URL(item.url).hostname.replace(/^www\./, "");
           const title = item.title || domain;
           return (

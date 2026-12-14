@@ -886,6 +886,10 @@ Deno.test("Save for later shows public URL, cancels cleanly and updates the read
     url: "https://example.test/a",
     rankedAt: "2026-01-01T00:00:00Z",
   };
+  const others = Array.from(
+    { length: 5 },
+    (_, i) => ({ ...item, id: i + 2, url: item.url + i, title: "Next " + i }),
+  );
   const posts: any[] = [];
   const view = await mount((path, init) => {
     if (init?.method === "POST") {
@@ -897,7 +901,7 @@ Deno.test("Save for later shows public URL, cancels cleanly and updates the read
       );
     }
     return Promise.resolve(
-      Response.json({ items: posts.length ? [] : [item] }),
+      Response.json({ items: posts.length ? others : [item, ...others] }),
     );
   }, React.createElement(ReaderSuggestions));
   const click = async (label: string) =>
@@ -926,6 +930,80 @@ Deno.test("Save for later shows public URL, cancels cleanly and updates the read
       confirmPublic: true,
     }]]);
     assertEquals(view.api.bookmarks.map((b) => b.subject), [item.url]);
+    assertEquals(
+      view.root.root.findAllByType("article")[0].findByType("h3").children,
+      ["Next 4"],
+    );
+  } finally {
+    await view.close();
+  }
+});
+
+Deno.test("private suggestions replace the acted-on card in place past the first page and ignore stale refreshes", async () => {
+  const { ReaderSuggestions } = await import(
+    "../../frontend/components/ReaderSuggestions.tsx"
+  );
+  const items = Array.from({ length: 28 }, (_, id) => ({
+    id,
+    title: "Story " + id,
+    url: "https://example.test/" + id,
+    rankedAt: "2026-01-01T00:00:00Z",
+  }));
+  const late = deferred<Response>();
+  let hold = false;
+  const view = await mount((_path, init) => {
+    if (init?.method === "POST") {
+      const { id } = JSON.parse(String(init.body));
+      items.splice(items.findIndex((i) => i.id === id), 1);
+      return Promise.resolve(Response.json({ success: true }));
+    }
+    if (hold) {
+      hold = false;
+      return late.promise;
+    }
+    return Promise.resolve(Response.json({ items: items.slice(0, 20) }));
+  }, React.createElement(ReaderSuggestions));
+  const titles = () =>
+    view.root.root.findAllByType("article").map((c: any) =>
+      c.findByType("h3").children[0]
+    );
+  const click = async (label: string) =>
+    await act(async () => {
+      await view.root.root.findAllByType("button").find((b: any) =>
+        b.children.includes(label)
+      ).props.onClick();
+    });
+  try {
+    hold = true;
+    const stale = Response.json({ items: items.slice(0, 20) });
+    await act(() => {
+      globalThis.dispatchEvent(new Event("focus"));
+    });
+    await click("Skip");
+    await act(() => late.resolve(stale));
+    assertEquals(titles(), [
+      "Story 5",
+      "Story 1",
+      "Story 2",
+      "Story 3",
+      "Story 4",
+    ]);
+    await click("Read");
+    await click("Close");
+    assertEquals(titles(), [
+      "Story 6",
+      "Story 1",
+      "Story 2",
+      "Story 3",
+      "Story 4",
+    ]);
+    while (items.length) {
+      await click("Skip");
+      assertEquals(
+        titles().sort(),
+        items.slice(0, 5).map((i) => i.title).sort(),
+      );
+    }
   } finally {
     await view.close();
   }
