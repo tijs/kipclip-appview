@@ -10,9 +10,12 @@ owner retains export and erasure access.
 In Settings → Test Lab, the reader UI switch controls presentation. Private
 ranking starts separately. With an empty sender list it uses only existing
 bookmarks under the configured reading-list tag. With senders it also scans
-mailbox messages, accepts matching From addresses with List-Id or
-List-Unsubscribe headers, and scores candidate links locally. A sender header is
-a filter, not evidence that an article is safe to publish.
+mailbox messages and requires an exact sender match. List-Id or List-Unsubscribe
+headers normally identify newsletters. Sill daily and weekly digests with a
+matching digest link can also supply private suggestions. These headerless
+messages never qualify for public saving. Substack tracking links are decoded
+locally when possible and never followed by the worker. A sender header is a
+filter, not evidence that an article is safe to publish.
 
 Connect Comail starts a separate grant from Test Lab. Normal login cannot start
 it. A previous combined login requires connecting once under the dedicated

@@ -4,6 +4,15 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-12-14
+
+### Fixed
+
+- Private recommendations now include Sill digests from your selected senders
+  even without mailing list headers. Account notifications stay out.
+- Kipclip extracts direct links from supported Substack redirects locally and
+  skips subscription controls and unreadable tracking links.
+
 ## [0.30.0] - 2026-12-14
 
 ### Changed

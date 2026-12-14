@@ -124,3 +124,78 @@ export function extractCandidates(
   }
   return [...byUrl.values()];
 }
+
+// Some newsletter providers wrap even account links in a redirect. Only
+// recover embedded destinations locally. Never visit a tracking URL.
+function substackTracker(host: string) {
+  return /^email(?:\.[a-z0-9-]+)?\.substack\.com$/i.test(host);
+}
+
+async function destination(url: URL): Promise<URL | null> {
+  if (!substackTracker(url.hostname)) return url;
+  const encoded = /^\/c\/([\w-]{1,8192})$/.exec(url.pathname)?.[1];
+  if (!encoded) return null;
+  try {
+    const bytes = Uint8Array.fromBase64(encoded, { alphabet: "base64url" });
+    const stream = new Blob([bytes]).stream().pipeThrough(
+      new DecompressionStream("deflate"),
+    );
+    let length = 0;
+    const decoder = new TextDecoder();
+    let data = "";
+    for await (const chunk of stream) {
+      length += chunk.length;
+      if (length > 16384) return null;
+      data += decoder.decode(chunk, { stream: true });
+    }
+    const link = new URLSearchParams(data + decoder.decode()).get("l");
+    if (!link) return null;
+    const target = new URL(link);
+    if (
+      target.protocol !== "https:" || substackTracker(target.hostname) ||
+      !acceptable(target.href)
+    ) return null;
+    return target;
+  } catch {
+    return null;
+  }
+}
+
+type SourceMail = Pick<
+  import("./messages.ts").ParsedMail,
+  "from" | "subject" | "newsletter" | "text" | "html"
+>;
+
+export async function newsletterCandidates(
+  mail: SourceMail,
+  senders: string[],
+) {
+  const sender = mail.from?.address.toLowerCase();
+  if (!sender || !senders.includes(sender)) return [];
+  // Sill also sends account changes from its digest address.
+  const digest = sender === "noreply@e.sill.social" &&
+    /^Your Sill (Daily|Weekly) Digest$/i.test(mail.subject.trim()) &&
+    /https:\/\/sill\.social\/digest\b/i.test(mail.html + "\n" + mail.text);
+  if (!mail.newsletter && !digest) return [];
+  const articles = new Map<string, Candidate>();
+  for (const entry of extractCandidates(mail)) {
+    const target = await destination(new URL(entry.url));
+    if (!target) continue;
+    const host = target.hostname.replace(/^www\./, "");
+    if (
+      host === "sill.social" &&
+      /^\/(digest|links|settings)(\/|$)/i.test(target.pathname)
+    ) continue;
+    if (
+      (host === "substack.com" || host.endsWith(".substack.com")) &&
+      /^\/(?:$|(?:action|app|signup|subscribe|survey|settings)(?:\/|$))/i.test(
+        target.pathname,
+      )
+    ) continue;
+    const url = normalizeUrlForMatching(target.href);
+    if (url && !articles.has(url)) {
+      articles.set(url, { url, title: entry.title });
+    }
+  }
+  return [...articles.values()];
+}

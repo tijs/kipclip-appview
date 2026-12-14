@@ -10,7 +10,7 @@ import {
   MESSAGE_COLLECTION,
   readMailbox,
 } from "../lib/comail/messages.ts";
-import { extractCandidates } from "../lib/comail/candidates.ts";
+import { newsletterCandidates } from "../lib/comail/candidates.ts";
 import { db, type DbExecutor } from "../lib/db.ts";
 import { createLlamaScorer } from "../lib/reader/llm.ts";
 import { embed } from "../lib/reader/embed.ts";
@@ -104,6 +104,7 @@ async function run(did: string, token: string) {
   const processed: string[] = [];
   let cursor = config.cursor;
   let mails = 0;
+  const headerVerified = new Set<string>();
   const fromMail = new Set<string>();
   if (config.senders.length) {
     const prefs = await getReaderPreferences(db, did);
@@ -153,13 +154,10 @@ async function run(did: string, token: string) {
     cursor = page.cursor && page.cursor !== cursor ? page.cursor : null;
     mails = result.messages.length;
     for (const mail of result.messages) {
-      if (
-        !mail.newsletter ||
-        !config.senders.includes(mail.from?.address.toLowerCase() ?? "")
+      for (
+        const { url, title } of await newsletterCandidates(mail, config.senders)
       ) {
-        continue;
-      }
-      for (const { url, title } of extractCandidates(mail)) {
+        if (mail.newsletter) headerVerified.add(url);
         if (existing.has(url) || labels.has(url) || fromMail.has(url)) continue;
         fromMail.add(url);
         candidates.set(url, {
@@ -204,8 +202,9 @@ async function run(did: string, token: string) {
   if (ranked.some((r) => r.error) || ranked.length !== candidates.size) {
     throw new Error("Incomplete ranking batch");
   }
-  const saveable = ranked.filter((r) => fromMail.has(r.url));
-  for (const item of saveable) {
+  const suggestions = ranked.filter((r) => fromMail.has(r.url));
+  const saveable = suggestions.filter((r) => headerVerified.has(r.url));
+  for (const item of suggestions) {
     await fenced.execute({
       sql:
         `INSERT OR REPLACE INTO reader_suggestions(did,article_url,ranking_id)
@@ -260,7 +259,7 @@ async function run(did: string, token: string) {
   const stats = {
     mails,
     scored: ranked.length,
-    suggested: saveable.length,
+    suggested: suggestions.length,
     samples: samples.length,
     precision,
   };

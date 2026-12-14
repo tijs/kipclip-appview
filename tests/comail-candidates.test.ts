@@ -6,6 +6,7 @@ import {
   extractCandidates,
   type MailParts,
   MAX_CANDIDATES,
+  newsletterCandidates,
 } from "../lib/comail/candidates.ts";
 
 const mail = (parts: Partial<MailParts>): MailParts => ({
@@ -92,4 +93,90 @@ Deno.test("the candidate list is capped", () => {
     (_, i) => `<a href="https://example.test/${i}">${i}</a>`,
   ).join("");
   assertEquals(extractCandidates(mail({ html })).length, MAX_CANDIDATES);
+});
+
+Deno.test("only an opted-in Sill digest qualifies without list headers", async () => {
+  const senders = ["noreply@e.sill.social"];
+  const digest = {
+    from: { address: "noreply@E.SILL.social", name: "Sill" },
+    subject: "Your Sill Daily Digest",
+    newsletter: false,
+    html: '<a href="https://sill.social/digest/private">View</a>',
+    text:
+      "https://sill.social/settings/subscription https://sill.social/links https://example.org/article",
+  };
+  assertEquals(await newsletterCandidates(digest, senders), [{
+    url: "https://example.org/article",
+    title: "",
+  }]);
+  assertEquals(await newsletterCandidates(digest, []), []);
+  assertEquals(
+    await newsletterCandidates({
+      ...digest,
+      subject: "Sill Email Change Notification",
+    }, senders),
+    [],
+  );
+  assertEquals(
+    await newsletterCandidates({ ...digest, html: "" }, senders),
+    [],
+  );
+  const other = {
+    ...digest,
+    from: { name: "Lab Notes", address: "noreply@labnotes.org" },
+  };
+  const enabled = [other.from.address];
+  assertEquals(await newsletterCandidates(other, enabled), []);
+  assertEquals(
+    await newsletterCandidates(
+      { ...other, subject: "Secure sign in link" },
+      enabled,
+    ),
+    [],
+  );
+  assertEquals(
+    (await newsletterCandidates({ ...other, newsletter: true }, enabled))
+      .length,
+    1,
+  );
+  assertEquals(
+    await newsletterCandidates({ ...other, newsletter: true }, senders),
+    [],
+  );
+});
+
+Deno.test("Substack wrappers yield only direct article links, without network requests", async () => {
+  async function wrap(link: string) {
+    const stream = new Blob([new URLSearchParams({ l: link }).toString()])
+      .stream().pipeThrough(new CompressionStream("deflate"));
+    return "https://email.mg-d1.substack.com/c/" +
+      (await new Response(stream).bytes()).toBase64({
+        alphabet: "base64url",
+        omitPadding: true,
+      });
+  }
+  const address = "news@substack.com";
+  const urls = await Promise.all(
+    [
+      "https://example.org/story?utm_source=email",
+      "https://example.org/story",
+      "https://example.org/verify",
+      "https://example.org/story?token=private",
+      "https://news.substack.com/action/confirm",
+      "https://substack.com/app/x",
+      "https://example.org/" + "x".repeat(18000),
+      "javascript:alert(1)",
+    ].map(wrap),
+  );
+  urls.push("https://email.mg-d1.substack.com/c/broken");
+  assertEquals(
+    await newsletterCandidates({
+      from: { address, name: "News" },
+      subject: "Issue",
+      newsletter: true,
+      text: urls.join(" "),
+      html: "",
+    }, [address]),
+    [{ url: "https://example.org/story", title: "" }],
+  );
 });
