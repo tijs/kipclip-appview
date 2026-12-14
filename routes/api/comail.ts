@@ -5,6 +5,7 @@
  * flag the user has a reader on/off switch and an inbox connection check; no
  * mail content is returned here.
  */
+import { validRating } from "../../shared/reader-contract.ts";
 import { disconnectMail, mailSession } from "../../lib/comail/auth.ts";
 import { configurePilot, pilot, sources } from "../../lib/reader/pilot.ts";
 import type { App } from "../../lib/http-app.ts";
@@ -215,13 +216,14 @@ export function registerComailRoutes(app: App<any>): App<any> {
     const body = await ctx.req.json().catch(() => null);
     if (
       !Number.isSafeInteger(body?.id) || typeof body.rankedAt !== "string" ||
+      !validRating(body.action, body.rating) ||
       !["read", "less", "skip", "open"].includes(body.action)
     ) return new Response(null, { status: 400 });
     return await db.transaction(async (tx) => {
       const [row] = (await tx.execute({
         sql:
           `SELECT r.article_url,r.article_title,r.raw_score,r.model_id FROM reader_suggestions s
-      JOIN reader_rankings r ON s.ranking_id=r.id AND s.did=r.did AND s.article_url=r.article_url WHERE s.did=? AND r.id=? AND r.updated_at=?`,
+      JOIN reader_rankings r ON s.did=r.did AND s.article_url=r.article_url WHERE s.did=? AND r.id=? AND r.updated_at=?`,
         args: [session.did, body.id, body.rankedAt],
       })).rows;
       if (!row) return new Response(null, { status: 409 });
@@ -231,11 +233,12 @@ export function registerComailRoutes(app: App<any>): App<any> {
         score: Number(row[2]),
         modelVersion: String(row[3]),
         action: body.action,
+        rating: body.rating,
       });
       if (body.action !== "open") {
         await tx.execute({
-          sql: "DELETE FROM reader_suggestions WHERE did=? AND ranking_id=?",
-          args: [session.did, body.id],
+          sql: "DELETE FROM reader_suggestions WHERE did=? AND article_url=?",
+          args: [session.did, String(row[0])],
         });
       }
       return Response.json({ success: true });

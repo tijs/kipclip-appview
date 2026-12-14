@@ -122,7 +122,7 @@ async function fixture(tags = ["LaTer"]) {
 Deno.test("open snapshots an impression without PDS writes or a job", async () => {
   const { pds } = await fixture();
   assertEquals(await submitReaderAction(DID, { ...request, action: "open" }), {
-    version: 2,
+    version: 3,
     action: "open",
     success: true,
     bookmark: "kept",
@@ -165,12 +165,12 @@ Deno.test("concurrent read uses the served score and title, preserving other tag
     signals[0].title,
     signals[0].modelVersion,
     signals[0].label,
-  ], [85, "Enriched", "small", "positive"]);
+  ], [85, "Enriched", "small", "neutral"]);
 });
 
 Deno.test("read of the only tag, less and skip delete with distinct feedback", async () => {
   for (
-    const [action, label] of [["read", "positive"], ["less", "negative"], [
+    const [action, label] of [["read", "neutral"], ["less", "negative"], [
       "skip",
       "neutral",
     ]] as const
@@ -183,6 +183,27 @@ Deno.test("read of the only tag, less and skip delete with distinct feedback", a
     assertEquals(await getBookmark(uri), null);
     assertEquals((await listSignals(db, DID))[0].label, label);
   }
+});
+
+Deno.test("read rating survives retries once, conflicts with changed votes and preserves other tags", async () => {
+  const { options, pds } = await fixture(["later", "keep"]);
+  const rated = { ...request, rating: "down" as const };
+  const id = await submitReaderAction(DID, rated);
+  assertEquals(await submitReaderAction(DID, rated), id);
+  await assertRejects(
+    () => submitReaderAction(DID, { ...rated, rating: "up" }),
+    ReaderActionError,
+  );
+  await dispatchReaderJob(options);
+  assertEquals((await listSignals(db, DID)).map((s) => [s.action, s.label]), [[
+    "read",
+    "negative",
+  ]]);
+  assertEquals(pds.records.get(RKEY)?.value.tags, ["keep"]);
+  const skipped = await fixture(["later", "keep"]);
+  await submitReaderAction(DID, { ...request, action: "skip" });
+  await dispatchReaderJob(skipped.options);
+  assertEquals(skipped.pds.records.get(RKEY)?.value.tags, ["keep"]);
 });
 
 Deno.test("unknown, stale or concurrently edited records never get deleted or labelled", async () => {
@@ -351,7 +372,8 @@ Deno.test("twenty real-shaped reader actions calibrate the served model", async 
       cid,
       rkey,
       rankedAt,
-      action: i < 10 ? "less" : "read",
+      action: "read",
+      rating: i < 10 ? "down" : "up",
     });
     await dispatchReaderJob(options);
   }

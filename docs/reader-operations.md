@@ -23,10 +23,18 @@ client. Recheck verifies the mailbox without starting authorization. Disconnect
 removes local access and stops scheduled work. A user can also revoke grants at
 their PDS, including any earlier combined grant.
 
-Skip and Less on existing bookmarks delete the whole record after Undo expires.
-Leaving the view during that window cancels dismissal. Read removes the matching
-tag and deletes only when it was the last tag. Private suggestion feedback never
-changes a bookmark.
+Read opens an untimed rating panel. More and Less send a single read with an
+explicit up or down rating. Close, Escape and backdrop dismissal send a neutral
+read. Undo cancels before any write. Skip stays neutral and offers six seconds
+to undo on bookmarks. Both remove only the configured reading-list tag, deleting
+a bookmark when no other tags remain. Private suggestion feedback never changes
+a bookmark.
+
+Reader API v3 accepts an optional rating on read only. The worker uses positive
+and negative examples for subsequent scores and calibration. Existing historical
+labels retain their original meaning. After feedback each batch also revisits up
+to twelve outstanding suggestions, oldest first, using their stored titles.
+Refreshing a suggestion cannot publish it or restore a dismissed item.
 
 ## Services
 

@@ -1,8 +1,8 @@
 /**
  * Verified Kipclip write-back for reader actions.
  *
- * `read` removes the `toread` tag (deleting the bookmark when it was the only
- * tag), while `skip` and `less` delete the bookmark. Every write is read back
+ * Reader actions remove the configured reading-list tag, deleting a bookmark
+ * only when no other tags remain. Every write is read back
  * before it is reported as done: the durable-state-first rule of the prototype
  * save jobs, without claiming a write that the PDS did not keep.
  *

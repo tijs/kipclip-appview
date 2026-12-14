@@ -79,6 +79,7 @@ async function capture(
   if (input.rankedAt && !ranking) changed();
   return {
     cid: input.cid,
+    rating: input.rating,
     url,
     tags,
     tag,

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { EnrichedBookmark } from "../../shared/types.ts";
 
-export type ReaderAction = "read" | "skip" | "less";
+export type ReaderAction = "read" | "skip";
 
 interface ReaderDetailProps {
   bookmark: EnrichedBookmark;
@@ -9,23 +9,21 @@ interface ReaderDetailProps {
   onAction: (
     bookmark: EnrichedBookmark,
     action: ReaderAction,
-  ) => Promise<boolean>;
+  ) => boolean;
 }
 
 const ACTIONS: { action: ReaderAction; label: string; hint: string }[] = [
-  { action: "skip", label: "Skip", hint: "Seen it, no opinion" },
-  { action: "less", label: "Less like this", hint: "Not interesting" },
-  { action: "read", label: "Read", hint: "Done with it" },
+  { action: "skip", label: "Skip", hint: "No rating" },
+  { action: "read", label: "Read", hint: "Optional rating" },
 ];
 
 /**
  * Mobile-first article detail: open the original, or resolve the item with
- * read / skip / less. The parent owns the list update.
+ * read or skip. The parent owns the list update.
  */
 export function ReaderDetail(
   { bookmark, onClose, onAction }: ReaderDetailProps,
 ) {
-  const [busy, setBusy] = useState<ReaderAction | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = dialog.current!;
@@ -43,15 +41,6 @@ export function ReaderDetail(
       return bookmark.subject;
     }
   })();
-
-  async function run(action: ReaderAction) {
-    setBusy(action);
-    try {
-      if (await onAction(bookmark, action)) onClose();
-    } finally {
-      setBusy(null);
-    }
-  }
 
   return (
     <dialog
@@ -121,25 +110,24 @@ export function ReaderDetail(
           </a>
 
           <p className="text-sm text-gray-600">
-            Skip and Less like this delete the entire bookmark. Read removes the
-            reading-list tag and deletes the bookmark if no tags remain.
+            Both actions remove the reading-list tag. Bookmarks with no other
+            tags are deleted.
           </p>
-          <div className="grid grid-cols-3 gap-2 pt-2">
+          <div className="grid grid-cols-2 gap-2 pt-2">
             {ACTIONS.map(({ action, label, hint }) => (
               <button
                 key={action}
                 type="button"
-                disabled={busy !== null}
-                onClick={() => void run(action)}
+                onClick={() => {
+                  if (onAction(bookmark, action)) onClose();
+                }}
                 className={`flex flex-col items-center gap-1 px-2 py-3 rounded-lg text-sm font-medium border transition disabled:opacity-50 ${
                   action === "read"
                     ? "border-green-600 text-green-700 hover:bg-green-50"
-                    : action === "less"
-                    ? "border-red-300 text-red-700 hover:bg-red-50"
                     : "border-gray-300 text-gray-700 hover:bg-gray-50"
                 }`}
               >
-                <span>{busy === action ? "…" : label}</span>
+                <span>{label}</span>
                 <span className="text-xs font-normal text-gray-500">
                   {hint}
                 </span>

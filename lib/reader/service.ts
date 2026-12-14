@@ -11,6 +11,7 @@ import {
 import type { ReaderJob } from "./jobs.ts";
 
 export interface ReaderSnapshot {
+  rating?: import("../../shared/reader-contract.ts").ReaderRating;
   cid: string;
   url: string;
   title: string;
@@ -42,7 +43,7 @@ export async function performReaderAction(
   const { tag, tags, url, cid } = snapshot;
   if (!tagIncludes(tags, tag)) changed();
   const remaining = tags.filter((value) => !tagsEqual(value, tag));
-  const deleting = job.action !== "read" || remaining.length === 0;
+  const deleting = remaining.length === 0;
   const ref = { rkey: job.rkey, collection: job.collection };
   const verifiedUpdate = (state: RecordState | null) => {
     if (

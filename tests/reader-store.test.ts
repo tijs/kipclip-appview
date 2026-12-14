@@ -47,7 +47,7 @@ Deno.test("signals are stored normalized and listed newest first", async () => {
   });
   const signals = await listSignals(db, DID);
   assertEquals(signals.map((signal) => signal.url), [URL_B, URL_A]);
-  assertEquals(signals[1].label, "positive");
+  assertEquals(signals[1].label, "neutral");
   assertEquals(signals[1].title.length, 500);
   assertEquals(signals[1].score, 0.8);
   assertEquals(signals[0].label, "impression");

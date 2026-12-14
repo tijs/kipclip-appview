@@ -356,14 +356,23 @@ export interface Signal {
  * Map a reader action to a learning signal.
  *
  * `open` is only an impression, `skip` is neutral (the reader may have seen it
- * before), `read` is positive and `less` is negative.
+ * before). Reads are neutral unless rated. Legacy `less` is negative.
  */
-export function signalForAction(action: ReaderAction): Signal {
+export function signalForAction(
+  action: ReaderAction,
+  rating?: import("../../shared/reader-contract.ts").ReaderRating,
+): Signal {
   switch (action) {
     case "open":
       return { action, label: "impression", trains: false };
     case "read":
-      return { action, label: "positive", trains: true };
+      return rating
+        ? {
+          action,
+          label: rating === "up" ? "positive" : "negative",
+          trains: true,
+        }
+        : { action, label: "neutral", trains: false };
     case "less":
       return { action, label: "negative", trains: true };
     case "skip":

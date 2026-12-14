@@ -12,6 +12,7 @@ import { BASE_OAUTH_SCOPES } from "../lib/oauth-scopes.ts";
 import { setTestSessionProvider } from "../lib/session.ts";
 import { createMockSession } from "./test-helpers.ts";
 import {
+  bookmarkBatch,
   claimPilot,
   configurePilot,
   pilot,
@@ -170,12 +171,18 @@ Deno.test("only explicit Lab connect requests mail, verifies the same account, r
       args: [did],
     });
     const [item] = (await (await call("/api/reader/suggestions")).json()).items;
-    for (const action of ["open", "read", "read"]) {
-      const r = await call("/api/reader/suggestions", { ...item, action });
-      if (action === "open") assertEquals(r.status, 200);
-    }
+    const post = (action: string, rating?: string) =>
+      call("/api/reader/suggestions", { ...item, action, rating });
+    assertEquals((await post("open", "up")).status, 400);
+    assertEquals((await post("open")).status, 200);
+    assertEquals((await post("read", "up")).status, 200);
+    assertEquals((await post("read", "up")).status, 409);
     const signals = (await exportLearningData(db, did)).signals;
     assertEquals(signals.map((s) => s.score), [91, 91]);
+    assertEquals(signals.map((s) => s.label).sort(), [
+      "impression",
+      "positive",
+    ]);
     Deno.env.delete("COMAIL_READER_DIDS");
     assertEquals((await call("/api/reader")).status, 404);
     assertEquals((await connect()).status, 404);
@@ -362,6 +369,7 @@ Deno.test("precision requires model-matched subsequent feedback, coverage and a 
     await recordSignal(db, did, {
       url: items[0].url,
       action: "read",
+      rating: "up",
       modelVersion,
       at,
     });
@@ -371,6 +379,7 @@ Deno.test("precision requires model-matched subsequent feedback, coverage and a 
     await recordSignal(db, did, {
       url: item.url,
       action: "read",
+      rating: "up",
       modelVersion: "m",
       at: "2026-01-05T00:00:00Z",
     });
@@ -450,6 +459,37 @@ Deno.test("scheduled shadow worker resumes a mailbox page, filters senders, neve
     const data = await exportLearningData(db, account);
     assertEquals(data.suggestions.length, 2);
     assertEquals(data.publications.length, 0);
+    await db.execute({
+      sql: "UPDATE reader_rankings SET updated_at=? WHERE did=?",
+      args: ["2025-01-01T00:00:00.000Z", account],
+    });
+    await recordSignal(db, account, {
+      url: "https://other.test/",
+      title: "Example",
+      action: "read",
+      at: "2025-02-01T00:00:00.000Z",
+    });
+    assert(await runScheduledBatch());
+    assertEquals(calls, 2);
+    await recordSignal(db, account, {
+      url: "https://other.test/",
+      title: "Example",
+      action: "read",
+      rating: "up",
+      at: "2025-03-01T00:00:00.000Z",
+    });
+    assert(await runScheduledBatch());
+    assertEquals(calls, 4);
+    const updated = await exportLearningData(db, account);
+    assertEquals(updated.suggestions.length, 2);
+    assert(
+      updated.suggestions.every((s) =>
+        !data.suggestions.some((old) => old[1] === s[1])
+      ),
+    );
+    assert(await runScheduledBatch());
+    assertEquals(calls, 4);
+    assertEquals(blobs, 4);
     await deleteAllLearningData(db, account);
     assert(await runScheduledBatch());
     assertEquals(blobs, 4);
@@ -462,4 +502,18 @@ Deno.test("scheduled shadow worker resumes a mailbox page, filters senders, neve
       else Deno.env.set(k!, v);
     }
   }
+});
+
+Deno.test("bookmark rotation catches items shifted behind the cursor and stays bounded", () => {
+  const items = Array.from(
+    { length: 25 },
+    (_, i) => ({ url: "https://example.test/" + i }),
+  );
+  const prior = new Map(items.map((item) => [item.url, true]));
+  prior.delete(items[2].url);
+  prior.delete(items[15].url);
+  const batch = bookmarkBatch(items, prior, 12);
+  assertEquals(batch.slice(0, 2), [items[2], items[15]]);
+  assertEquals(new Set(batch).size, 12);
+  assertEquals(bookmarkBatch(items, new Map(), 0), items.slice(0, 12));
 });

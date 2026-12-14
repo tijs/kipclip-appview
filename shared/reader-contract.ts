@@ -6,7 +6,7 @@
  * fields never change meaning without a version bump.
  */
 
-export const READER_API_VERSION = 2;
+export const READER_API_VERSION = 3;
 
 export type ReaderActionName = "open" | "read" | "skip" | "less";
 
@@ -52,7 +52,17 @@ export interface ReaderDetailResponse {
   explanation: string | null;
 }
 
+export type ReaderRating = "up" | "down";
+export function validRating(
+  action: unknown,
+  rating: unknown,
+): rating is ReaderRating | undefined {
+  return rating === undefined ||
+    (action === "read" && (rating === "up" || rating === "down"));
+}
+
 export interface ReaderActionRequest {
+  rating?: ReaderRating;
   cid: string;
   rankedAt?: string | null;
   rkey: string;
@@ -95,7 +105,11 @@ export function validateReaderActionRequest(
   value: unknown,
 ): ReaderActionRequest | null {
   if (!value || typeof value !== "object") return null;
-  const { rkey, action, cid, rankedAt } = value as Record<string, unknown>;
+  const { rkey, action, cid, rankedAt, rating } = value as Record<
+    string,
+    unknown
+  >;
+  if (!validRating(action, rating)) return null;
   if (typeof cid !== "string" || !/^[a-zA-Z0-9_-]{1,256}$/.test(cid)) {
     return null;
   }
@@ -113,6 +127,7 @@ export function validateReaderActionRequest(
     rkey,
     cid,
     ...(typeof rankedAt === "string" ? { rankedAt } : {}),
+    ...(rating ? { rating } : {}),
     action: action as ReaderActionName,
   };
 }

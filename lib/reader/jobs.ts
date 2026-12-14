@@ -147,7 +147,8 @@ export async function enqueueReaderAction(
   const row = existing.rows[0];
   if (
     !row || row[1] !== input.action ||
-    JSON.parse(String(row[2]))?.cid !== input.snapshot.cid
+    JSON.parse(String(row[2]))?.cid !== input.snapshot.cid ||
+    JSON.parse(String(row[2]))?.rating !== input.snapshot.rating
   ) changed();
   return Number(row[0]);
 }

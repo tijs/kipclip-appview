@@ -206,9 +206,11 @@ Deno.test("reader actions map to bounded signals", () => {
   });
   assertEquals(signalForAction("read"), {
     action: "read",
-    label: "positive",
-    trains: true,
+    label: "neutral",
+    trains: false,
   });
+  assertEquals(signalForAction("read", "up").label, "positive");
+  assertEquals(signalForAction("read", "down").label, "negative");
   assertEquals(signalForAction("less"), {
     action: "less",
     label: "negative",

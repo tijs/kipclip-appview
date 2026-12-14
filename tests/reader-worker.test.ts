@@ -73,6 +73,7 @@ Deno.test("candidates are scored, calibrated and cached by prompt", async () => 
     url: "https://liked.test/",
     title: "swift concurrency",
     action: "read",
+    rating: "up",
     at: "2026-01-01T00:00:00Z",
   });
   await recordSignal(db, DID, {

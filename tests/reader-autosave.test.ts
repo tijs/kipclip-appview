@@ -116,6 +116,7 @@ Deno.test("shadow precision is measured against strong labels", async () => {
     modelVersion: "m1",
     url: "https://read.test/",
     action: "read",
+    rating: "up",
     at: "2026-01-02T00:00:00Z",
   });
   await recordSignal(db, DID, {

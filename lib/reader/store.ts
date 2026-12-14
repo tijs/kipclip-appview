@@ -7,6 +7,10 @@
  *
  * Everything is keyed by DID and can be exported or deleted by the user.
  */
+import {
+  type ReaderRating,
+  validRating,
+} from "../../shared/reader-contract.ts";
 import type { DbExecutor } from "../db.ts";
 import { normalizeUrlForMatching } from "../../shared/url-utils.ts";
 import { type ReaderAction, signalForAction } from "./ranking.ts";
@@ -47,6 +51,7 @@ const MAX_LIMIT = 5_000;
 export type SignalLabel = "positive" | "negative" | "neutral" | "impression";
 
 export interface SignalInput {
+  rating?: ReaderRating;
   url: string;
   title?: string;
   action: ReaderAction;
@@ -100,7 +105,10 @@ export async function recordSignal(
   if (score !== null && !Number.isFinite(score)) {
     throw new TypeError("invalid score");
   }
-  const signal = signalForAction(input.action);
+  if (!validRating(input.action, input.rating)) {
+    throw new TypeError("invalid rating");
+  }
+  const signal = signalForAction(input.action, input.rating);
   const stored: StoredSignal = {
     url,
     title: bounded(input.title, MAX_TITLE),

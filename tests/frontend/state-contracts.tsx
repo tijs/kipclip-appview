@@ -745,7 +745,7 @@ Deno.test("reader swipe Undo cancels before any PDS request and preserves all ta
       });
       card.props.onPointerUp({
         pointerType: "touch",
-        clientX: 120,
+        clientX: -120,
         clientY: 0,
       });
     });
@@ -755,11 +755,90 @@ Deno.test("reader swipe Undo cancels before any PDS request and preserves all ta
     ).action;
     await act(() => undo.onClick());
     assertEquals(view.root.root.findAllByType("article").length, 1);
+    const restored = view.root.root.findByType("article");
+    await act(() => {
+      restored.props.onPointerDown({
+        pointerType: "touch",
+        clientX: 0,
+        clientY: 0,
+      });
+      restored.props.onPointerUp({
+        pointerType: "touch",
+        clientX: 120,
+        clientY: 0,
+      });
+    });
+    const panel = view.root.root.findByType("dialog");
+    await act(() =>
+      panel.findAllByType("button").find((b: any) =>
+        b.children.includes("Undo")
+      ).props.onClick()
+    );
     assertEquals(view.api.bookmarks, [a]);
     assertEquals(calls.includes("/api/reader/actions"), false);
     assertEquals(calls.includes("/api/bookmarks"), false);
   } finally {
     await view.close();
     globalThis.requestAnimationFrame = originalFrame;
+  }
+});
+
+Deno.test("reader ratings wait for an explicit choice, Undo cancels and Close is neutral", async () => {
+  const { ReaderSuggestions } = await import(
+    "../../frontend/components/ReaderSuggestions.tsx"
+  );
+  const sent: any[] = [];
+  const items = Array.from(
+    { length: 5 },
+    (_, id) => ({
+      id,
+      title: "Article " + id,
+      url: "https://example.test/" + id,
+      rankedAt: "2026-01-01T00:00:00Z",
+    }),
+  );
+  const view = await mount((_path, init) => {
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      sent.push(body);
+      items.splice(items.findIndex((i) => i.id === body.id), 1);
+      return Promise.resolve(Response.json({ success: true }));
+    }
+    return Promise.resolve(Response.json({ items }));
+  }, React.createElement(ReaderSuggestions));
+  const click = async (label: string) =>
+    await act(async () => {
+      const button = view.root.root.findAllByType("button").find((b: any) =>
+        b.children.includes(label)
+      );
+      await button.props.onClick();
+    });
+  try {
+    await click("Read");
+    assertEquals(view.root.root.findAllByType("dialog").length, 1);
+    assertEquals(sent, []);
+    await click("Undo");
+    assertEquals(sent, []);
+    assertEquals(view.root.root.findAllByType("dialog").length, 0);
+    for (const choice of ["More", "Less", "Close", "Escape", "Outside"]) {
+      await click("Read");
+      const dialog = view.root.root.findByType("dialog");
+      if (choice === "Escape") {
+        await act(() => dialog.props.onCancel({ preventDefault() {} }));
+      } else if (choice === "Outside") {
+        await act(() =>
+          dialog.props.onClick({ target: dialog, currentTarget: dialog })
+        );
+      } else await click(choice);
+    }
+    assertEquals(sent.map((s) => [s.action, s.rating]), [
+      ["read", "up"],
+      ["read", "down"],
+      ["read", undefined],
+      ["read", undefined],
+      ["read", undefined],
+    ]);
+  } finally {
+    await view.close();
   }
 });

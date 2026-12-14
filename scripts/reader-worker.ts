@@ -30,9 +30,11 @@ import {
 } from "../lib/reader/store.ts";
 import { listLatestRankings, saveRanking } from "../lib/reader/rankings.ts";
 import {
+  bookmarkBatch,
   claimPilot,
   pilot,
   requireLease,
+  staleSuggestions,
   verifiedArticle,
 } from "../lib/reader/pilot.ts";
 import { publishArticle } from "../lib/reader/publication.ts";
@@ -91,7 +93,7 @@ async function run(did: string, token: string) {
     ? config.bookmarkOffset
     : 0;
   const nextOffset = offset + 12 >= fresh.length ? 0 : offset + 12;
-  for (const b of fresh.slice(offset, offset + 12)) {
+  for (const b of bookmarkBatch(fresh, prior, offset)) {
     const url = b.url!;
     candidates.set(url, {
       id: url,
@@ -170,6 +172,20 @@ async function run(did: string, token: string) {
       }
     }
   }
+  const refresh = new Set<string>();
+  if (config.senders.length) {
+    for (const { url, title } of await staleSuggestions(db, did)) {
+      if (candidates.has(url) || existing.has(url) || labels.has(url)) continue;
+      refresh.add(url);
+      candidates.set(url, {
+        id: url,
+        url,
+        title,
+        source: new URL(url).hostname,
+      });
+    }
+  }
+  const scoringAt = new Date().toISOString();
   const signals = await listSignals(db, did, { limit: "all" });
   const samples = signals.filter((s) =>
     s.modelVersion === modelId && s.score !== null &&
@@ -188,12 +204,13 @@ async function run(did: string, token: string) {
     embedder: embed,
     calibration,
     signal: deadline,
-    maxItems: 812,
+    maxItems: 824,
+    now: () => scoringAt,
     persist: async (input) => {
       // Preserve the timestamp of an unchanged decision for open reader tabs.
       const previous = prior.get(input.url);
       if (
-        previous?.promptKey === input.promptKey &&
+        !refresh.has(input.url) && previous?.promptKey === input.promptKey &&
         previous.modelId === modelId && previous.calibrated === input.calibrated
       ) return;
       await saveRanking(fenced, did, input);
@@ -201,6 +218,16 @@ async function run(did: string, token: string) {
   });
   if (ranked.some((r) => r.error) || ranked.length !== candidates.size) {
     throw new Error("Incomplete ranking batch");
+  }
+  // Only update still-pending rows. A vote during inference must never
+  // recreate a dismissed suggestion or turn it into a publication candidate.
+  for (const item of ranked.filter((r) => refresh.has(r.url))) {
+    await fenced.execute({
+      sql: `UPDATE reader_suggestions SET ranking_id=(
+        SELECT id FROM reader_rankings WHERE did=? AND article_url=? AND model_id=? AND prompt_key=?
+      ) WHERE did=? AND article_url=?`,
+      args: [did, item.url, modelId, item.promptKey, did, item.url],
+    });
   }
   const suggestions = ranked.filter((r) => fromMail.has(r.url));
   const saveable = suggestions.filter((r) => headerVerified.has(r.url));

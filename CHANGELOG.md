@@ -4,6 +4,17 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-14
+
+### Changed
+
+- Read opens an untimed panel with optional private thumbs-up and thumbs-down
+  ratings. Close finishes without rating. Undo leaves the item untouched.
+- Swipe right to mark as read or left to skip. Both keep your other tags.
+  Reading without a rating and skipping are neutral.
+- Votes inform future rankings and refresh pending private suggestions in
+  batches. The reader remains limited to the Test Lab pilot.
+
 ## [0.30.2] - 2026-12-14
 
 ### Fixed

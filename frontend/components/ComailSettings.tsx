@@ -155,9 +155,10 @@ export function ComailSettings() {
         </h3>
         <p className="text-gray-600 text-sm">
           An experiment in reading newsletters from your Comail inbox and
-          ranking articles with a small local model. The reader learns only from
-          your own strong labels (read / less like this); it never trains across
-          users. This lab is visible only to allowlisted accounts.
+          ranking articles with a small local model. Your private thumbs-up and
+          thumbs-down ratings guide future recommendations. Reading or skipping
+          without rating is neutral. This lab is visible only to allowlisted
+          accounts.
         </p>
       </div>
 

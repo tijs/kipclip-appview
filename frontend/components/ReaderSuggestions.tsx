@@ -1,33 +1,44 @@
 import { useEffect, useState } from "react";
 import { apiGet, apiPost } from "../utils/api.ts";
+import type { ReaderRating } from "../../shared/reader-contract.ts";
+import { ReaderRatingDialog } from "./ReaderRatingDialog.tsx";
 import { toast } from "sonner";
 
 type Suggestion = { id: number; title: string; url: string; rankedAt: string };
 const endpoint = "/api/reader/suggestions";
 export function ReaderSuggestions() {
+  const [ratingItem, setRatingItem] = useState<Suggestion | null>(null);
   const [items, setItems] = useState<Suggestion[]>([]);
   useEffect(() => {
+    if (ratingItem) return;
     let active = true;
-    apiGet(endpoint).then((r) => r.ok ? r.json() : null).then((data) => {
-      if (active && data) setItems(data.items);
-    }).catch(() => {});
+    const load = () =>
+      void apiGet(endpoint).then((r) => r.ok ? r.json() : null).then((data) => {
+        if (active && data) setItems(data.items);
+      }).catch(() => {});
+    load();
+    globalThis.addEventListener("focus", load);
     return () => {
       active = false;
+      globalThis.removeEventListener("focus", load);
     };
-  }, []);
-  async function act(item: Suggestion, action: string) {
+  }, [ratingItem]);
+  async function act(item: Suggestion, action: string, rating?: ReaderRating) {
     try {
       const response = await apiPost(endpoint, {
         id: item.id,
         rankedAt: item.rankedAt,
         action,
+        rating,
       });
       if (!response.ok) throw new Error();
       if (action !== "open") {
-        setItems((previous) => previous.filter((i) => i.id !== item.id));
+        setItems((previous) => previous.filter((i) => i.url !== item.url));
       }
+      return true;
     } catch {
       toast.error("Could not save your feedback. Refresh and try again.");
+      return false;
     }
   }
   if (!items.length) return null;
@@ -52,12 +63,15 @@ export function ReaderSuggestions() {
           </a>
           <p className="text-sm text-gray-500">{new URL(item.url).hostname}</p>
           <div className="flex gap-4 text-sm pt-2">
-            {[["read", "Read"], ["skip", "Skip"], ["less", "Less like this"]]
+            {[["read", "Read"], ["skip", "Skip"]]
               .map(([value, label]) => (
                 <button
                   type="button"
                   key={value}
-                  onClick={() => void act(item, value)}
+                  onClick={() =>
+                    value === "read"
+                      ? setRatingItem(item)
+                      : void act(item, value)}
                 >
                   {label}
                 </button>
@@ -65,6 +79,17 @@ export function ReaderSuggestions() {
           </div>
         </div>
       ))}
+      {ratingItem && (
+        <ReaderRatingDialog
+          title={ratingItem.title || ratingItem.url}
+          onUndo={() => setRatingItem(null)}
+          onFinish={async (rating) => {
+            const success = await act(ratingItem, "read", rating);
+            setRatingItem(null);
+            return success;
+          }}
+        />
+      )}
     </section>
   );
 }

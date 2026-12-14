@@ -102,3 +102,41 @@ export function verifiedArticle(url: string, approved: Set<string>) {
     return false;
   }
 }
+
+// Refresh a bounded page after feedback, without reopening mail or enabling
+// publication. Oldest first so every outstanding suggestion gets a turn.
+export async function staleSuggestions(
+  db: DbExecutor,
+  did: string,
+  limit = 12,
+) {
+  const result = await db.execute({
+    sql: `SELECT s.article_url,r.article_title FROM reader_suggestions s
+ JOIN reader_rankings r ON r.did=s.did AND r.id=s.ranking_id AND r.article_url=s.article_url
+ WHERE s.did=? AND r.updated_at < (SELECT MAX(created_at) FROM reader_signals WHERE did=? AND label IN ('positive','negative'))
+ AND NOT EXISTS (SELECT 1 FROM reader_signals l WHERE l.did=s.did AND l.article_url=s.article_url AND l.label!='impression')
+ ORDER BY r.updated_at,r.id LIMIT ?`,
+    args: [did, did, limit],
+  });
+  return result.rows.map(([url, title]) => ({
+    url: String(url),
+    title: String(title),
+  }));
+}
+
+// Removing a bookmark before the offset shifts the next page. Prioritize
+// missing scores and use the remaining slots for the usual rotation.
+export function bookmarkBatch<T extends { url: string }>(
+  items: T[],
+  prior: ReadonlyMap<string, unknown>,
+  offset: number,
+) {
+  const missing = items.filter((item) => !prior.has(item.url)).slice(0, 12);
+  const selected = new Set(missing.map((item) => item.url));
+  return [
+    ...missing,
+    ...items.slice(offset, offset + 12).filter((item) =>
+      !selected.has(item.url)
+    ),
+  ].slice(0, 12);
+}

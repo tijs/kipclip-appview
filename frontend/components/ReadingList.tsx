@@ -7,6 +7,8 @@ import { useMarkAsRead } from "../hooks/useMarkAsRead.ts";
 import { toast } from "sonner";
 import { Tag } from "./Tag.tsx";
 import { type ReaderAction, ReaderDetail } from "./ReaderDetail.tsx";
+import { ReaderRatingDialog } from "./ReaderRatingDialog.tsx";
+import type { ReaderRating } from "../../shared/reader-contract.ts";
 import { ReaderSuggestions } from "./ReaderSuggestions.tsx";
 import { apiGet, apiPost } from "../utils/api.ts";
 
@@ -56,7 +58,7 @@ function ReadingListCard(
     const dy = event.clientY - origin.y;
     if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     swiped.current = true;
-    onSwipe(bookmark, dx < 0 ? "skip" : "less");
+    onSwipe(bookmark, dx < 0 ? "skip" : "read");
   };
 
   return (
@@ -294,6 +296,7 @@ export function ReadingList() {
     updateBookmark,
     deleteBookmark,
   } = useApp();
+  const [ratingItem, setRatingItem] = useState<EnrichedBookmark | null>(null);
   const [detail, setDetail] = useState<EnrichedBookmark | null>(null);
   const [readerEnabled, setReaderEnabled] = useState(false);
   const [rankingOrder, setRankingOrder] = useState<
@@ -374,12 +377,14 @@ export function ReadingList() {
   async function send(
     bookmark: EnrichedBookmark,
     action: ReaderAction | "open",
+    rating?: ReaderRating,
   ) {
     const rkey = bookmark.uri.split("/").pop()!;
     try {
       let response = await apiPost("/api/reader/actions", {
         rkey,
         action,
+        rating,
         cid: bookmark.cid,
         rankedAt: rankingOrder.get(rkey)?.rankedAt,
       });
@@ -419,10 +424,10 @@ export function ReadingList() {
     }
   }
 
-  async function performAction(
+  function performAction(
     bookmark: EnrichedBookmark,
     action: ReaderAction,
-  ): Promise<boolean> {
+  ): boolean {
     const key = bookmark.uri;
     if (pendingActions.current.has(key)) return false;
     const restore = () => {
@@ -436,12 +441,8 @@ export function ReadingList() {
       }
     };
     if (action === "read") {
-      pendingActions.current.set(key, () => {});
-      try {
-        return await send(bookmark, action);
-      } finally {
-        restore();
-      }
+      setRatingItem(bookmark);
+      return true;
     }
     setHidden((previous) => new Set(previous).add(key));
     let active = true;
@@ -458,7 +459,7 @@ export function ReadingList() {
       toast.dismiss(id);
       restore();
     };
-    const id = toast("Deleting this bookmark and all its tags", {
+    const id = toast("Removing from your reading list", {
       description: bookmark.title || bookmark.subject,
       duration: Infinity,
       action: { label: "Undo", onClick: cancel },
@@ -595,9 +596,8 @@ export function ReadingList() {
           </div>
           {readerEnabled && (
             <p className="text-sm text-gray-600 mb-3">
-              Swipe left to skip or right for less like this. Both delete the
-              entire bookmark, including other tags. You have six seconds to
-              undo.
+              Swipe left to skip or right to mark as read. Both keep other tags
+              and delete bookmarks with no tags left.
             </p>
           )}
           {filteredReadingList.length === 0
@@ -626,6 +626,22 @@ export function ReadingList() {
             )}
         </div>
       </main>
+      {readerEnabled && ratingItem && (
+        <ReaderRatingDialog
+          title={ratingItem.title || ratingItem.subject}
+          onUndo={() => setRatingItem(null)}
+          onFinish={async (rating) => {
+            const key = ratingItem.uri;
+            setRatingItem(null);
+            pendingActions.current.set(key, () => {});
+            try {
+              return await send(ratingItem, "read", rating);
+            } finally {
+              pendingActions.current.delete(key);
+            }
+          }}
+        />
+      )}
       {readerEnabled && detail && (
         <ReaderDetail
           bookmark={detail}
