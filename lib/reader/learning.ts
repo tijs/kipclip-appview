@@ -48,7 +48,8 @@ export async function exportLearningData(
     preferences,
     run: await pilot(db, did),
     suggestions: (await db.execute({
-      sql: "SELECT article_url,ranking_id FROM reader_suggestions WHERE did=?",
+      sql:
+        "SELECT article_url,ranking_id,preview_title,description,image FROM reader_suggestions WHERE did=?",
       args: [did],
     })).rows,
     publications: (await db.execute({

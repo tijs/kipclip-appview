@@ -944,6 +944,7 @@ Deno.test({
         subject: YT_BOOKMARK_URI,
         title: "Old Title",
         note: "keep me",
+        description: "Saved summary",
       },
     };
     const pdsResponses = new Map<string, Response>();
@@ -990,12 +991,14 @@ Deno.test({
       assertEquals(body.success, true);
       assertEquals(body.bookmark.title, "baseline Video Title");
       assertEquals(body.bookmark.note, "keep me");
+      assertEquals(body.bookmark.description, "Saved summary");
 
       const writes = annotationPutRecords(calls);
       assertEquals(writes.length, 1);
       const written = JSON.parse(writes[0].body!);
       assertEquals(written.record.title, "baseline Video Title");
       assertEquals(written.record.note, "keep me");
+      assertEquals(written.record.description, "Saved summary");
     } finally {
       setTestSessionProvider(null);
       restoreFetch();

@@ -22,6 +22,7 @@ export interface ListBookmark {
   tags?: string[];
   title?: string;
   description?: string;
+  image?: string;
 }
 
 export interface ReaderListOptions {
@@ -83,6 +84,8 @@ export function buildReaderList({
         cid: bookmark.cid,
         url: bookmark.subject,
         title: bookmark.title || ranking?.title || sourceOf(bookmark.subject),
+        description: bookmark.description?.trim() || undefined,
+        image: bookmark.image || undefined,
         source: sourceOf(bookmark.subject),
         createdAt: bookmark.createdAt,
         rankedAt: ranking?.updatedAt ?? null,

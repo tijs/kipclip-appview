@@ -616,12 +616,18 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
         }, { status: 503 });
       }
 
-      // Preserve existing note from annotation
+      // Partial page metadata must not erase a saved summary or image.
       const currentAnnotation = await fetchOwnerAnnotationRecord(
         oauthSession,
         rkey,
       ).catch(() => null);
       const existingNote: string | undefined = currentAnnotation?.value?.note;
+      const previous = currentAnnotation?.value;
+      const fallback = currentRecord.value.$enriched;
+      if (!metadata.description?.trim()) {
+        metadata.description = previous?.description || fallback?.description;
+      }
+      metadata.image ||= previous?.image || fallback?.image;
 
       // Write to annotation sidecar
       const annotation: AnnotationRecord = {

@@ -4,6 +4,17 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-14
+
+### Changed
+
+- Private suggestions use the same cards as the reading list. Newsletter
+  headlines and summaries are separated, and Sill article images appear when
+  available. Read and Skip remain separate from the article link.
+- Reading-list cards recover missing descriptions and images from the matching
+  bookmark revision and keep existing summaries when a preview refresh is
+  incomplete.
+
 ## [0.31.0] - 2026-12-14
 
 ### Changed

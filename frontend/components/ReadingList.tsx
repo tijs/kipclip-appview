@@ -9,9 +9,16 @@ import { Tag } from "./Tag.tsx";
 import { type ReaderAction, ReaderDetail } from "./ReaderDetail.tsx";
 import { ReaderRatingDialog } from "./ReaderRatingDialog.tsx";
 import type { ReaderRating } from "../../shared/reader-contract.ts";
+import { ReaderCardContent, readerCardStyle } from "./ReaderCardContent.tsx";
 import { ReaderSuggestions } from "./ReaderSuggestions.tsx";
 import { apiGet, apiPost } from "../utils/api.ts";
 
+type RankedPreview =
+  & Pick<
+    import("../../shared/reader-contract.ts").ReaderListItem,
+    "cid" | "rankedAt" | "description" | "image"
+  >
+  & { index: number };
 function ReadingListCard(
   { bookmark, dateFormat, readerEnabled, onMarkAsRead, onOpen, onSwipe }: {
     key?: Key | null;
@@ -78,7 +85,7 @@ function ReadingListCard(
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
       style={{ touchAction: "pan-y" }}
-      className="relative group bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden cursor-pointer transition-shadow hover:shadow-md"
+      className={readerCardStyle + " cursor-pointer"}
     >
       {!readerEnabled && (
         <button
@@ -105,45 +112,14 @@ function ReadingListCard(
           </svg>
         </button>
       )}
-      {bookmark.image && (
-        <div className="aspect-[2/1] bg-gray-100 overflow-hidden max-h-40">
-          <img
-            src={bookmark.image}
-            alt=""
-            className="w-full h-full object-cover"
-            onError={(e) => {
-              (e.target as HTMLImageElement).parentElement!.style.display =
-                "none";
-            }}
-          />
-        </div>
-      )}
-      <div className="p-4">
-        <h3 className="text-base font-semibold text-gray-900 mb-1.5 line-clamp-2">
-          {bookmark.title || domain}
-        </h3>
-        {bookmark.description && (
-          <p className="text-gray-600 text-sm mb-3 line-clamp-3">
-            {bookmark.description}
-          </p>
-        )}
-        <div className="flex items-center gap-2 text-sm text-gray-500">
-          {bookmark.favicon && (
-            <img
-              src={bookmark.favicon}
-              alt=""
-              className="w-4 h-4"
-              loading="lazy"
-              onError={(e) => {
-                (e.target as HTMLImageElement).style.display = "none";
-              }}
-            />
-          )}
-          <span>{domain}</span>
-          <span className="text-gray-300">|</span>
-          <span>{formattedDate}</span>
-        </div>
-      </div>
+      <ReaderCardContent
+        title={bookmark.title || domain}
+        domain={domain}
+        description={bookmark.description}
+        image={bookmark.image}
+        favicon={bookmark.favicon}
+        date={formattedDate}
+      />
     </article>
   );
 }
@@ -299,10 +275,8 @@ export function ReadingList() {
   const [ratingItem, setRatingItem] = useState<EnrichedBookmark | null>(null);
   const [detail, setDetail] = useState<EnrichedBookmark | null>(null);
   const [readerEnabled, setReaderEnabled] = useState(false);
-  const [rankingOrder, setRankingOrder] = useState<
-    Map<string, { index: number; rankedAt?: string }>
-  >(
-    new Map(),
+  const [rankingOrder, setRankingOrder] = useState(
+    new Map<string, RankedPreview>(),
   );
 
   useEffect(() => {
@@ -328,7 +302,7 @@ export function ReadingList() {
     let generation = 0;
     async function refresh() {
       const request = ++generation;
-      const order = new Map<string, { index: number; rankedAt?: string }>();
+      const order = new Map<string, RankedPreview>();
       let cursor = "0";
       do {
         const response = await apiGet(
@@ -338,7 +312,13 @@ export function ReadingList() {
         if (!response.ok || cancelled) return;
         const body = await response.json();
         for (const item of body.items) {
-          order.set(item.id, { index: order.size, rankedAt: item.rankedAt });
+          order.set(item.id, {
+            index: order.size,
+            rankedAt: item.rankedAt,
+            cid: item.cid,
+            description: item.description,
+            image: item.image,
+          });
         }
         if (!body.cursor || Number(body.cursor) <= Number(cursor)) break;
         cursor = body.cursor;
@@ -371,7 +351,15 @@ export function ReadingList() {
     return filteredReadingList.filter((item) => !hidden.has(item.uri)).sort((
       a,
       b,
-    ) => position(a) - position(b));
+    ) => position(a) - position(b)).map((item) => {
+      const latest = rankingOrder.get(item.uri.split("/").pop()!);
+      if (!latest || latest.cid !== item.cid) return item;
+      return {
+        ...item,
+        description: item.description?.trim() || latest.description,
+        image: item.image || latest.image,
+      };
+    });
   }, [filteredReadingList, rankingOrder, hidden]);
 
   async function send(
@@ -489,7 +477,7 @@ export function ReadingList() {
   // If there are no reading list bookmarks at all, show empty state
   if (readingListBookmarks.length === 0) {
     return (
-      <div className="flex flex-col md:flex-row flex-1 md:overflow-hidden">
+      <div className="flex flex-col flex-1 px-4 py-8 md:overflow-y-auto">
         {readerEnabled && <ReaderSuggestions />}
         <ReadingListEmpty tagName={preferences.readingListTag} />
       </div>

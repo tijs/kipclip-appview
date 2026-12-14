@@ -144,6 +144,13 @@ const NON_MIRROR_MIGRATIONS: Array<{
     description: "Reader action snapshots and shadow runs",
     sql: READER_DISPATCH_SCHEMA_SQL + ";" + PILOT_SCHEMA_SQL,
   },
+  {
+    version: "024",
+    description: "Private suggestion card metadata",
+    sql: `ALTER TABLE reader_suggestions ADD COLUMN preview_title TEXT;
+      ALTER TABLE reader_suggestions ADD COLUMN description TEXT;
+      ALTER TABLE reader_suggestions ADD COLUMN image TEXT;`,
+  },
 ];
 
 // Combined list applied to the primary db.

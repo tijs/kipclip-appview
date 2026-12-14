@@ -1,10 +1,18 @@
 import { useEffect, useState } from "react";
 import { apiGet, apiPost } from "../utils/api.ts";
 import type { ReaderRating } from "../../shared/reader-contract.ts";
+import { ReaderCardContent, readerCardStyle } from "./ReaderCardContent.tsx";
 import { ReaderRatingDialog } from "./ReaderRatingDialog.tsx";
 import { toast } from "sonner";
 
-type Suggestion = { id: number; title: string; url: string; rankedAt: string };
+type Suggestion = {
+  id: number;
+  title: string;
+  url: string;
+  rankedAt: string;
+  description?: string;
+  image?: string;
+};
 const endpoint = "/api/reader/suggestions";
 export function ReaderSuggestions() {
   const [ratingItem, setRatingItem] = useState<Suggestion | null>(null);
@@ -43,42 +51,50 @@ export function ReaderSuggestions() {
   }
   if (!items.length) return null;
   return (
-    <section className="p-4 mb-5 rounded-lg border bg-white max-w-3xl mx-auto">
-      <h2 className="font-bold text-lg">Private suggestions</h2>
-      <p className="text-sm text-gray-600">
-        These newsletter links are private. Feedback here never changes your
-        public bookmarks.
+    <section
+      aria-label="Private suggestions"
+      className="mb-8 w-full max-w-3xl mx-auto"
+    >
+      <h2 className="font-bold text-lg text-gray-900">Private suggestions</h2>
+      <p className="text-sm text-gray-600 mt-1 mb-4">
+        From your newsletters. Read and Skip leave your bookmarks unchanged.
       </p>
-      {items.slice(0, 5).map((item) => (
-        <div key={item.id} className="py-3 border-b">
-          <a
-            href={item.url}
-            className="font-medium underline break-words"
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() =>
-              void act(item, "open")}
-          >
-            {item.title || new URL(item.url).hostname}
-          </a>
-          <p className="text-sm text-gray-500">{new URL(item.url).hostname}</p>
-          <div className="flex gap-4 text-sm pt-2">
-            {[["read", "Read"], ["skip", "Skip"]]
-              .map(([value, label]) => (
-                <button
-                  type="button"
-                  key={value}
-                  onClick={() =>
-                    value === "read"
-                      ? setRatingItem(item)
-                      : void act(item, value)}
-                >
-                  {label}
-                </button>
-              ))}
-          </div>
-        </div>
-      ))}
+      <div className="space-y-4">
+        {items.slice(0, 5).map((item) => {
+          const domain = new URL(item.url).hostname.replace(/^www\./, "");
+          const title = item.title || domain;
+          return (
+            <article key={item.id} className={readerCardStyle}>
+              <ReaderCardContent
+                domain={domain}
+                title={title}
+                description={item.description}
+                image={item.image}
+                href={item.url}
+                onOpen={() => void act(item, "open")}
+                actions={
+                  <div className="relative flex gap-2">
+                    <button
+                      type="button"
+                      className="px-4 py-2 text-sm font-medium text-gray-700 rounded-lg border border-gray-300 hover:bg-gray-50"
+                      onClick={() => void act(item, "skip")}
+                    >
+                      Skip
+                    </button>
+                    <button
+                      type="button"
+                      className="px-4 py-2 text-sm font-medium text-green-700 rounded-lg border border-green-600 hover:bg-green-50"
+                      onClick={() => setRatingItem(item)}
+                    >
+                      Read
+                    </button>
+                  </div>
+                }
+              />
+            </article>
+          );
+        })}
+      </div>
       {ratingItem && (
         <ReaderRatingDialog
           title={ratingItem.title || ratingItem.url}

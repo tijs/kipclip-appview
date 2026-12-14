@@ -180,3 +180,40 @@ Deno.test("Substack wrappers yield only direct article links, without network re
     [{ url: "https://example.org/story", title: "" }],
   );
 });
+
+Deno.test("Sill cards keep the article photo and summary separate from digest navigation and avatars", async () => {
+  const address = "noreply@e.sill.social";
+  const digest = {
+    subject: "Your Sill Daily Digest",
+    newsletter: false,
+    from: { address, name: "Sill" },
+    text: "https://sill.social/digest/1",
+    html: "",
+  };
+  const withImage = (img: string) =>
+    newsletterCandidates({
+      ...digest,
+      html:
+        `<img src="https://tracking.test/open.jpg"><a href="https://news.test/story"><table><tr><td>${img}<p>news.test</p><h2>Ideas &amp; <b>examples</b></h2><p>A useful <em>summary</em>.</p><p><span>3 shares</span></p></td></tr></table></a><img src="https://cdn.test/avatar.png">`,
+    }, [address]);
+  assertEquals(
+    await withImage('<img src="https://cdn.test/cover.jpg?w=500&amp;h=300">'),
+    [{
+      url: "https://news.test/story",
+      title: "Ideas & examples",
+      description: "A useful summary.",
+      image: "https://cdn.test/cover.jpg?w=500&h=300",
+    }],
+  );
+  for (
+    const img of [
+      "",
+      '<img width="1" src="https://cdn.test/open.jpg">',
+      '<img src="javascript:bad">',
+      '<img src="https://localhost/a.jpg">',
+      '<img src="https://cdn.test/cover.jpg?token=private">',
+    ]
+  ) {
+    assertEquals((await withImage(img))[0].image, undefined);
+  }
+});

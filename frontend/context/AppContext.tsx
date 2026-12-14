@@ -1001,8 +1001,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
                     ? {
                       ...b,
                       title: data.bookmark.title,
-                      description: data.bookmark.description,
-                      image: data.bookmark.image,
+                      description: data.bookmark.description?.trim() ||
+                        b.description,
+                      image: data.bookmark.image || b.image,
                       favicon: data.bookmark.favicon,
                     }
                     : b

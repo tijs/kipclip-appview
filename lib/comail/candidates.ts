@@ -42,13 +42,63 @@ export interface MailParts {
 export interface Candidate {
   url: string;
   title: string;
+  description?: string;
+  image?: string;
 }
 
 function cleanTitle(value: string): string {
   return decode(value.replace(/<[^>]*>/g, " "))
     .replace(/\s+/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
     .trim()
     .slice(0, 300);
+}
+
+// Use only the landscape image inside a digest's linked article card.
+// Newsletter logos, tracking pixels and avatars outside it are unrelated.
+function articleImage(beforeHeading: string) {
+  const img = beforeHeading.match(/<img\b[^>]*>/i)?.[0];
+  const src = img?.match(/\ssrc\s*=\s*(["'])(.*?)\1/i)?.[2];
+  if (
+    !img || !src || src.length > 2000 ||
+    /\b(?:width|height)\s*[:=]\s*["']?[01](?:px)?(?:["';\s>]|$)/i.test(img)
+  ) return;
+  try {
+    const url = new URL(decode(src));
+    if (
+      url.protocol !== "https:" || url.port || url.username || url.password ||
+      !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) ||
+      /(?:^|\.)(?:localhost|local|internal|sill\.social)$/i.test(
+        url.hostname,
+      ) ||
+      !/(?:\.(?:jpe?g|png|webp|avif)|@jpeg)$/i.test(url.pathname) ||
+      /pixel|beacon|tracking|unsubscribe/i.test(url.pathname) ||
+      [...url.searchParams.keys()].some((k) =>
+        /email|recipient|token|session|secret|auth|^utm_/i.test(k)
+      )
+    ) return;
+    return url.href;
+  } catch {
+    return;
+  }
+}
+
+function linkedArticle(url: string, inner: string): Candidate {
+  const heading = /<h[1-4]\b[^>]*>([\s\S]*?)<\/h[1-4]>/i.exec(inner);
+  if (!heading) return { url, title: cleanTitle(inner) };
+  const title = cleanTitle(heading[1]);
+  const after = inner.slice(heading.index + heading[0].length);
+  const summary = after.match(/^\s*<p\b[^>]*>([\s\S]*?)<\/p>/i)?.[1];
+  const description = summary && !/<span\b/i.test(summary)
+    ? cleanTitle(summary)
+    : "";
+  const image = articleImage(inner.slice(0, heading.index));
+  return {
+    url,
+    title,
+    ...(description && description !== title ? { description } : {}),
+    ...(image ? { image } : {}),
+  };
 }
 
 function acceptable(url: string): boolean {
@@ -87,11 +137,11 @@ export function extractCandidates(
   mail: MailParts,
   { baseUrl }: { baseUrl?: string } = {},
 ): Candidate[] {
-  const found: { url: string; title: string }[] = [];
+  const found: Candidate[] = [];
   const html = typeof mail.html === "string" ? mail.html : "";
   const anchor = /<a\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi;
   for (const match of html.matchAll(anchor)) {
-    found.push({ url: match[2], title: cleanTitle(match[3]) });
+    found.push(linkedArticle(match[2], match[3]));
     if (found.length > MAX_CANDIDATES * 4) break;
   }
   const text = typeof mail.text === "string" ? mail.text : "";
@@ -119,7 +169,7 @@ export function extractCandidates(
       if (!existing.title && entry.title) existing.title = entry.title;
       continue;
     }
-    byUrl.set(normalized, { url: normalized, title: entry.title });
+    byUrl.set(normalized, { ...entry, url: normalized });
     if (byUrl.size >= MAX_CANDIDATES) break;
   }
   return [...byUrl.values()];
@@ -194,7 +244,9 @@ export async function newsletterCandidates(
     ) continue;
     const url = normalizeUrlForMatching(target.href);
     if (url && !articles.has(url)) {
-      articles.set(url, { url, title: entry.title });
+      const article = { ...entry, url };
+      if (!digest) delete article.image;
+      articles.set(url, article);
     }
   }
   return [...articles.values()];

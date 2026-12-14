@@ -107,7 +107,10 @@ async function run(did: string, token: string) {
   let cursor = config.cursor;
   let mails = 0;
   const headerVerified = new Set<string>();
-  const fromMail = new Set<string>();
+  const fromMail = new Map<
+    string,
+    import("../lib/comail/candidates.ts").Candidate
+  >();
   if (config.senders.length) {
     const prefs = await getReaderPreferences(db, did);
     if (
@@ -157,16 +160,17 @@ async function run(did: string, token: string) {
     mails = result.messages.length;
     for (const mail of result.messages) {
       for (
-        const { url, title } of await newsletterCandidates(mail, config.senders)
+        const article of await newsletterCandidates(mail, config.senders)
       ) {
+        const { url, title } = article;
         if (mail.newsletter) headerVerified.add(url);
         if (existing.has(url) || labels.has(url) || fromMail.has(url)) continue;
-        fromMail.add(url);
+        fromMail.set(url, article);
         candidates.set(url, {
           id: url,
           url,
           title: title || mail.subject || new URL(url).hostname,
-          excerpt: [mail.subject, title].join(" — "),
+          excerpt: article.description || [mail.subject, title].join(" — "),
           source: new URL(url).hostname,
         });
       }
@@ -174,13 +178,14 @@ async function run(did: string, token: string) {
   }
   const refresh = new Set<string>();
   if (config.senders.length) {
-    for (const { url, title } of await staleSuggestions(db, did)) {
+    for (const { url, title, excerpt } of await staleSuggestions(db, did)) {
       if (candidates.has(url) || existing.has(url) || labels.has(url)) continue;
       refresh.add(url);
       candidates.set(url, {
         id: url,
         url,
         title,
+        excerpt,
         source: new URL(url).hostname,
       });
     }
@@ -232,11 +237,20 @@ async function run(did: string, token: string) {
   const suggestions = ranked.filter((r) => fromMail.has(r.url));
   const saveable = suggestions.filter((r) => headerVerified.has(r.url));
   for (const item of suggestions) {
+    const card = fromMail.get(item.url)!;
     await fenced.execute({
       sql:
-        `INSERT OR REPLACE INTO reader_suggestions(did,article_url,ranking_id)
-     SELECT did,article_url,id FROM reader_rankings WHERE did=? AND article_url=? AND model_id=? AND prompt_key=?`,
-      args: [did, item.url, modelId, item.promptKey],
+        `INSERT OR REPLACE INTO reader_suggestions(did,article_url,ranking_id,preview_title,description,image)
+     SELECT did,article_url,id,?,?,? FROM reader_rankings WHERE did=? AND article_url=? AND model_id=? AND prompt_key=?`,
+      args: [
+        card.title || null,
+        card.description || null,
+        card.image || null,
+        did,
+        item.url,
+        modelId,
+        item.promptKey,
+      ],
     });
   }
   const gate = { calibration, modelId, cutoff: 0.8, share: 0.1, band: 0.15 };

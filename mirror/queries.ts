@@ -92,8 +92,8 @@ function rowToBookmark(row: unknown[]): EnrichedBookmark {
     createdAt: String(createdAt),
     tags,
     title: (aTitle as string | null) ?? (eTitle as string | null) ?? undefined,
-    description: (aDescription as string | null) ??
-      (eDescription as string | null) ?? undefined,
+    description: (aDescription as string | null)?.trim() ||
+      (eDescription as string | null)?.trim() || undefined,
     favicon: (aFavicon as string | null) ?? (eFavicon as string | null) ??
       undefined,
     image: (aImage as string | null) ?? (eImage as string | null) ?? undefined,

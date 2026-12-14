@@ -721,9 +721,11 @@ Deno.test("reader swipe Undo cancels before any PDS request and preserves all ta
     calls.push(path);
     return Promise.resolve(
       Response.json(
-        path === "/api/comail/status"
-          ? { enabled: true, readerOn: true }
-          : { items: [] },
+        path === "/api/comail/status" ? { enabled: true, readerOn: true } : {
+          items: path.startsWith("/api/reader?")
+            ? [{ id: "test", cid: "test", description: "Server summary" }]
+            : [],
+        },
       ),
     );
   }, React.createElement(ReadingList));
@@ -737,6 +739,7 @@ Deno.test("reader swipe Undo cancels before any PDS request and preserves all ta
     await act(() => view.api.setBookmarks([a]));
     const card = view.root.root.findByType("article");
     assertEquals(card.props.tabIndex, 0);
+    assertEquals(card.findByType("p").children, ["Server summary"]);
     await act(() => {
       card.props.onPointerDown({
         pointerType: "touch",
@@ -793,6 +796,8 @@ Deno.test("reader ratings wait for an explicit choice, Undo cancels and Close is
     (_, id) => ({
       id,
       title: "Article " + id,
+      description: "Article summary",
+      image: "https://cdn.test/photo.jpg",
       url: "https://example.test/" + id,
       rankedAt: "2026-01-01T00:00:00Z",
     }),
@@ -814,6 +819,15 @@ Deno.test("reader ratings wait for an explicit choice, Undo cancels and Close is
       await button.props.onClick();
     });
   try {
+    const card = view.root.root.findAllByType("article")[0];
+    assertEquals(card.findByType("a").props.href, items[0].url);
+    assertEquals(card.findByType("h3").children, ["Article 0"]);
+    assertEquals(card.findByType("p").children, ["Article summary"]);
+    const photo = card.findByType("img");
+    assertEquals(photo.props.referrerPolicy, "no-referrer");
+    await act(() => photo.props.onError());
+    assertEquals(card.findAllByType("img").length, 0);
+    assertEquals(card.findByType("p").children, ["Article summary"]);
     await click("Read");
     assertEquals(view.root.root.findAllByType("dialog").length, 1);
     assertEquals(sent, []);

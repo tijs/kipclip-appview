@@ -80,3 +80,17 @@ Deno.test("cursors are plain non-negative offsets", () => {
   assertEquals(parseReaderCursor("-2"), 0);
   assertEquals(parseReaderCursor("nope"), 0);
 });
+
+Deno.test("reader list returns the bookmark preview with its revision", () => {
+  const b = {
+    ...bookmark("card", "2026-01-01T00:00:00Z"),
+    description: "  Original summary  ",
+    image: "https://cdn.test/story.jpg",
+  };
+  const [item] = buildReaderList({ bookmarks: [b] }).items;
+  assertEquals([item.cid, item.description, item.image], [
+    b.cid,
+    "Original summary",
+    b.image,
+  ]);
+});

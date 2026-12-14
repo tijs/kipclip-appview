@@ -167,10 +167,20 @@ Deno.test("only explicit Lab connect requests mail, verifies the same account, r
     });
     await db.execute({
       sql:
-        "INSERT INTO reader_suggestions SELECT did,article_url,id FROM reader_rankings WHERE did=?",
+        "INSERT INTO reader_suggestions(did,article_url,ranking_id) SELECT did,article_url,id FROM reader_rankings WHERE did=?",
       args: [did],
     });
+    await db.execute({
+      sql:
+        "UPDATE reader_suggestions SET preview_title=?,description=?,image=? WHERE did=?",
+      args: ["Short title", "Preview text", "https://cdn.test/photo.jpg", did],
+    });
     const [item] = (await (await call("/api/reader/suggestions")).json()).items;
+    assertEquals([item.title, item.description, item.image], [
+      "Short title",
+      "Preview text",
+      "https://cdn.test/photo.jpg",
+    ]);
     const post = (action: string, rating?: string) =>
       call("/api/reader/suggestions", { ...item, action, rating });
     assertEquals((await post("open", "up")).status, 400);

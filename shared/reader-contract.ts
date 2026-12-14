@@ -22,6 +22,8 @@ export interface ReaderListItem {
   cid: string;
   url: string;
   title: string;
+  description?: string;
+  image?: string;
   source: string;
   createdAt: string;
   /** Raw ranker score, when a ranking exists. */

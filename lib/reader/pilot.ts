@@ -111,16 +111,18 @@ export async function staleSuggestions(
   limit = 12,
 ) {
   const result = await db.execute({
-    sql: `SELECT s.article_url,r.article_title FROM reader_suggestions s
+    sql:
+      `SELECT s.article_url,COALESCE(s.preview_title,r.article_title),s.description FROM reader_suggestions s
  JOIN reader_rankings r ON r.did=s.did AND r.id=s.ranking_id AND r.article_url=s.article_url
  WHERE s.did=? AND r.updated_at < (SELECT MAX(created_at) FROM reader_signals WHERE did=? AND label IN ('positive','negative'))
  AND NOT EXISTS (SELECT 1 FROM reader_signals l WHERE l.did=s.did AND l.article_url=s.article_url AND l.label!='impression')
  ORDER BY r.updated_at,r.id LIMIT ?`,
     args: [did, did, limit],
   });
-  return result.rows.map(([url, title]) => ({
+  return result.rows.map(([url, title, description]) => ({
     url: String(url),
     title: String(title),
+    excerpt: typeof description === "string" ? description : undefined,
   }));
 }
 

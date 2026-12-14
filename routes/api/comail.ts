@@ -193,18 +193,22 @@ export function registerComailRoutes(app: App<any>): App<any> {
     }
     const result = await db.execute({
       sql:
-        `SELECT r.id,r.article_url,r.article_title,r.updated_at FROM reader_suggestions s
+        `SELECT r.id,r.article_url,COALESCE(s.preview_title,r.article_title),r.updated_at,s.description,s.image FROM reader_suggestions s
       JOIN reader_rankings r ON s.ranking_id=r.id AND s.did=r.did AND s.article_url=r.article_url WHERE s.did=?
       AND NOT EXISTS (SELECT 1 FROM reader_signals l WHERE l.did=s.did AND l.article_url=s.article_url AND label!='impression')
       ORDER BY r.calibrated DESC,r.raw_score DESC,r.id DESC LIMIT 20`,
       args: [session.did],
     });
     return Response.json({
-      items: result.rows.map(([id, url, title, rankedAt]) => ({
+      items: result.rows.map((
+        [id, url, title, rankedAt, description, image],
+      ) => ({
         id,
         url,
         title,
         rankedAt,
+        description,
+        image,
       })),
     }, { headers: { "Cache-Control": "private, no-store" } });
   });
@@ -222,7 +226,7 @@ export function registerComailRoutes(app: App<any>): App<any> {
     return await db.transaction(async (tx) => {
       const [row] = (await tx.execute({
         sql:
-          `SELECT r.article_url,r.article_title,r.raw_score,r.model_id FROM reader_suggestions s
+          `SELECT r.article_url,COALESCE(s.preview_title,r.article_title),r.raw_score,r.model_id FROM reader_suggestions s
       JOIN reader_rankings r ON s.did=r.did AND s.article_url=r.article_url WHERE s.did=? AND r.id=? AND r.updated_at=?`,
         args: [session.did, body.id, body.rankedAt],
       })).rows;

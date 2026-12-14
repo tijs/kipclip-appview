@@ -176,8 +176,8 @@ try {
       sql: "SELECT version FROM migrations ORDER BY version",
       args: [],
     })).rows;
-    assert.equal(rows.length, 23);
-    assert.equal(rows.at(-1)[0], "023");
+    assert.equal(rows.length, 24);
+    assert.equal(rows.at(-1)[0], "024");
   });
   await test("native SQLite file persistence/close/reopen", async () => {
     const root = await mkdtemp(
