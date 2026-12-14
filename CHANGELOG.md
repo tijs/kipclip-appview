@@ -4,6 +4,13 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-13
+
+### Changed
+
+- Always show the Test Lab settings tab with a beaker icon; accounts outside the
+  experiment see "No active experiments right now."
+
 ## [0.29.0] - 2026-12-13
 
 ### Added

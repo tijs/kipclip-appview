@@ -98,11 +98,7 @@ export function Settings() {
       .then((response) => response.ok ? response.json() : null)
       .then((body) => {
         if (cancelled) return;
-        const enabled = body?.enabled === true;
-        setLabEnabled(enabled);
-        if (!enabled) {
-          setActiveTab((current) => current === "lab" ? "general" : current);
-        }
+        setLabEnabled(body?.enabled === true);
       })
       .catch(() => {
         // Leave the lab hidden when the flag cannot be determined.
@@ -179,7 +175,7 @@ export function Settings() {
 
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: "general", label: "General" },
-    ...(labEnabled ? [{ id: "lab" as const, label: "Test Lab" }] : []),
+    { id: "lab", label: "Test Lab" },
     { id: "supporter", label: "Supporter" },
     { id: "import", label: "Import" },
   ];
@@ -203,7 +199,25 @@ export function Settings() {
                 ? { borderBottomColor: "var(--coral)", color: "var(--coral)" }
                 : {}}
             >
-              {tab.label}
+              <span className="inline-flex items-center gap-1.5">
+                {tab.id === "lab" && (
+                  <svg
+                    aria-hidden="true"
+                    className="w-4 h-4"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={1.8}
+                      d="M9 3h6M10 3v6l-5.2 8.3A2.2 2.2 0 0 0 6.7 21h10.6a2.2 2.2 0 0 0 1.9-3.7L14 9V3M7.5 15h9"
+                    />
+                  </svg>
+                )}
+                {tab.label}
+              </span>
             </button>
           ))}
         </nav>
@@ -546,17 +560,27 @@ export function Settings() {
 
       {activeTab === "supporter" && <SettingsSupporter />}
 
-      {activeTab === "lab" && labEnabled && (
-        <>
-          <section>
-            <h2 className="text-3xl font-bold text-gray-800 mb-3">Test Lab</h2>
-            <p className="text-gray-700 text-lg">
-              Experimental features, enabled per account.
+      {activeTab === "lab" && (
+        labEnabled
+          ? (
+            <>
+              <section>
+                <h2 className="text-3xl font-bold text-gray-800 mb-3">
+                  Test Lab
+                </h2>
+                <p className="text-gray-700 text-lg">
+                  Experimental features, enabled per account.
+                </p>
+              </section>
+              <ComailSettings />
+              <LearningDataSettings />
+            </>
+          )
+          : (
+            <p className="text-gray-500 text-sm">
+              No active experiments right now.
             </p>
-          </section>
-          <ComailSettings />
-          <LearningDataSettings />
-        </>
+          )
       )}
     </PageShell>
   );
