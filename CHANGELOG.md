@@ -4,6 +4,18 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-13
+
+### Added
+
+- News reader: a ranked Reading List, article detail with read/skip/less/open,
+  swipe actions, Comail newsletter input, and learning-data export/delete.
+
+### Changed
+
+- The new reader experience stays behind the per-account Comail feature flag;
+  everyone else keeps the existing Reading List.
+
 ## [0.28.10] - 2026-12-08
 
 ### Fixed
