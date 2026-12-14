@@ -16,7 +16,6 @@
     "jsr:@tijs/oauth-client-deno@5.2.3": "5.2.3",
     "npm:@atproto/lex-space@0.1.1": "0.1.1",
     "npm:@atproto/lex@0.8.3": "0.8.3",
-    "npm:@atproto/lex@~0.8.3": "0.8.3",
     "npm:@atproto/syntax@0.3.0": "0.3.0",
     "npm:@atproto/syntax@0.4.0": "0.4.0",
     "npm:@hono/node-server@2.1.6": "2.1.6_hono@4.13.18",
@@ -30,7 +29,6 @@
     "npm:html-entities@2.6.0": "2.6.0",
     "npm:iron-session@8.0.4": "8.0.4",
     "npm:postal-mime@4.2.1": "4.2.1",
-    "npm:postal-mime@^4.2.1": "4.2.1",
     "npm:react-dom@19.2.3": "19.2.3_react@19.2.3",
     "npm:react-test-renderer@19.2.3": "19.2.3_react@19.2.3",
     "npm:react@19": "19.2.3",
@@ -1175,14 +1173,11 @@
     ],
     "packageJson": {
       "dependencies": [
-        "npm:@atproto/lex-space@0.1.1",
-        "npm:@atproto/lex@~0.8.3",
         "npm:@hono/node-server@2.1.6",
         "npm:@libsql/client@0.17.3",
         "npm:@sentry/bun@10.76.2",
         "npm:@sentry/node@10.76.2",
         "npm:hono@4.13.18",
-        "npm:postal-mime@^4.2.1",
         "npm:ws@8.23.0"
       ]
     }
