@@ -1,0 +1,21 @@
+[Unit]
+Description=Kipclip private reader shadow batch
+After=network-online.target kipclip.service kipclip-reader-model.service
+Wants=kipclip-reader-model.service
+ConditionPathExists=/var/lib/kipclip/current/scripts/reader-worker.ts
+
+[Service]
+Type=oneshot
+User=kipclip
+Group=kipclip
+WorkingDirectory=/var/lib/kipclip/current
+EnvironmentFile=/etc/kipclip/env
+ExecStart=/opt/deno/bin/deno run --frozen -A scripts/reader-worker.ts --shadow
+TimeoutStartSec=25min
+Nice=15
+MemoryMax=768M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/kipclip

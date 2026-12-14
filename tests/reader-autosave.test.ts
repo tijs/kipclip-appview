@@ -113,16 +113,18 @@ Deno.test("shadow precision is measured against strong labels", async () => {
     now: () => "2026-01-01T00:00:00Z",
   });
   await recordSignal(db, DID, {
+    modelVersion: "m1",
     url: "https://read.test/",
     action: "read",
     at: "2026-01-02T00:00:00Z",
   });
   await recordSignal(db, DID, {
+    modelVersion: "m1",
     url: "https://less.test/",
     action: "less",
     at: "2026-01-02T00:00:00Z",
   });
-  const precision = await gatePrecision(db, DID);
+  const precision = await gatePrecision(db, DID, { modelId: "m1" });
   assertEquals(precision.decided, 3);
   assertEquals(precision.positive, 1);
   assertEquals(precision.negative, 1);
@@ -140,7 +142,7 @@ Deno.test("precision is null before any feedback", async () => {
     shadow: true,
     modelId: "m1",
   });
-  const precision = await gatePrecision(db, DID);
+  const precision = await gatePrecision(db, DID, { modelId: "m1" });
   assertEquals(precision.precision, null);
   assertEquals(precision.targetMet, null);
 });

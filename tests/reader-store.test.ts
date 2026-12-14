@@ -5,9 +5,9 @@ import "../runtime/deno/install.ts";
 import "./test-setup.ts";
 import { db } from "./mirror-test-setup.ts";
 
+import { deleteAllLearningData } from "../lib/reader/learning.ts";
 import { assertEquals, assertRejects } from "@std/assert";
 import {
-  deleteLearningData,
   getReaderPreferences,
   latestLabels,
   listSignals,
@@ -119,9 +119,9 @@ Deno.test("learning data can be deleted", async () => {
   await recordSignal(db, DID, { url: URL_A, action: "read" });
   await recordSignal(db, DID, { url: URL_B, action: "less" });
   await setReaderPreferences(db, DID, { enabled: true });
-  assertEquals(await deleteLearningData(db, DID), 3);
+  assertEquals(await deleteAllLearningData(db, DID), 2);
   assertEquals(await listSignals(db, DID), []);
-  assertEquals(await getReaderPreferences(db, DID), null);
+  assertEquals((await getReaderPreferences(db, DID))?.enabled, true);
 });
 
 Deno.test("the list limit is clamped", async () => {

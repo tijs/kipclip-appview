@@ -11,18 +11,13 @@
  * for every DID outside the allowlist even when the scope is granted.
  */
 import { getHost } from "../runtime/host.ts";
-import { oauthScopes } from "./oauth-scopes.ts";
+
 import { isValidSpaceType } from "./space-scope.ts";
 
 /** The configured Comail Space type, or null when unset or invalid. */
 export function comailSpaceType(): string | null {
   const value = getHost().env.get("COMAIL_SPACE_TYPE")?.trim();
   return isValidSpaceType(value) ? value : null;
-}
-
-/** OAuth scopes including the Space read scope when configured. */
-export function comailScopes(): string {
-  return oauthScopes(comailSpaceType());
 }
 
 /** True when the reader is configured and this DID is allowlisted. */

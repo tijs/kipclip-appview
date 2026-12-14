@@ -12,7 +12,7 @@ import {
 } from "./ranking.ts";
 
 export const DEFAULT_MAX_TOKENS = 256;
-export const DEFAULT_TIMEOUT_MS = 60_000;
+export const DEFAULT_TIMEOUT_MS = 120_000;
 
 export interface LlamaScorerOptions {
   /** Base URL of llama-server, e.g. http://127.0.0.1:8093 */

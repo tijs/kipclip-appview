@@ -6,7 +6,7 @@
  * fields never change meaning without a version bump.
  */
 
-export const READER_API_VERSION = 1;
+export const READER_API_VERSION = 2;
 
 export type ReaderActionName = "open" | "read" | "skip" | "less";
 
@@ -19,12 +19,14 @@ export type ReaderSignalLabel =
 export interface ReaderListItem {
   /** Bookmark record key. */
   id: string;
+  cid: string;
   url: string;
   title: string;
   source: string;
   createdAt: string;
   /** Raw ranker score, when a ranking exists. */
   score: number | null;
+  rankedAt?: string | null;
   /** Calibrated probability, when a calibration exists. */
   calibrated: number | null;
   /** Latest non-impression signal for this URL. */
@@ -51,6 +53,8 @@ export interface ReaderDetailResponse {
 }
 
 export interface ReaderActionRequest {
+  cid: string;
+  rankedAt?: string | null;
   rkey: string;
   action: ReaderActionName;
 }
@@ -61,6 +65,15 @@ export interface ReaderActionResponse {
   action: ReaderActionName;
   bookmark: "missing" | "kept" | "updated" | "deleted";
   signalRecorded: boolean;
+  cid?: string;
+  tags?: string[];
+}
+
+export interface ReaderPendingResponse {
+  version: number;
+  action: ReaderActionName;
+  queued: true;
+  jobId: number;
 }
 
 export interface ReaderErrorResponse {
@@ -82,13 +95,26 @@ export function validateReaderActionRequest(
   value: unknown,
 ): ReaderActionRequest | null {
   if (!value || typeof value !== "object") return null;
-  const { rkey, action } = value as Record<string, unknown>;
+  const { rkey, action, cid, rankedAt } = value as Record<string, unknown>;
+  if (typeof cid !== "string" || !/^[a-zA-Z0-9_-]{1,256}$/.test(cid)) {
+    return null;
+  }
+  if (
+    rankedAt != null &&
+    (typeof rankedAt !== "string" || rankedAt.length > 64 ||
+      !Number.isFinite(Date.parse(rankedAt)))
+  ) return null;
   if (typeof rkey !== "string" || !RKEY_RE.test(rkey)) return null;
   if (
     typeof action !== "string" ||
     !(READER_ACTION_NAMES as readonly string[]).includes(action)
   ) return null;
-  return { rkey, action: action as ReaderActionName };
+  return {
+    rkey,
+    cid,
+    ...(typeof rankedAt === "string" ? { rankedAt } : {}),
+    action: action as ReaderActionName,
+  };
 }
 
 /** Error body with the contract version included. */

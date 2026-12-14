@@ -9,6 +9,8 @@
  * Errors never echo PDS response text, which can contain private record data.
  */
 
+import { tagIncludes, tagsEqual } from "../../shared/tag-utils.ts";
+
 export interface ReaderSession {
   did: string;
   pdsUrl: string;
@@ -25,6 +27,7 @@ export interface BookmarkRef {
 }
 
 export type ReaderActionErrorCode =
+  | "conflict"
   | "invalid"
   | "unavailable"
   | "unauthorized";
@@ -39,6 +42,7 @@ export class ReaderActionError extends Error {
   }
 }
 
+const PDS_TIMEOUT_MS = 15_000;
 const RKEY_RE = /^[a-zA-Z0-9._~:-]{1,512}$/;
 const NSID_RE = /^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z0-9][a-zA-Z0-9-]*)+$/;
 
@@ -73,6 +77,7 @@ export async function getRecord(
   session: ReaderSession,
   ref: BookmarkRef,
 ): Promise<RecordState | null> {
+  validate(ref);
   let response: Response;
   try {
     response = await session.makeRequest(
@@ -82,11 +87,15 @@ export async function getRecord(
         collection: ref.collection,
         rkey: ref.rkey,
       }),
+      { signal: AbortSignal.timeout(PDS_TIMEOUT_MS) },
     );
   } catch {
     throw new ReaderActionError("unavailable", "bookmark could not be read");
   }
-  if (response.status === 400 || response.status === 404) return null;
+  if (response.status === 400 || response.status === 404) {
+    const error = await response.json().catch(() => null);
+    if (error?.error === "RecordNotFound") return null;
+  }
   if (response.status === 401 || response.status === 403) {
     throw new ReaderActionError(
       "unauthorized",
@@ -114,6 +123,7 @@ async function write(
   let response: Response;
   try {
     response = await session.makeRequest("POST", xrpc(session, method), {
+      signal: AbortSignal.timeout(PDS_TIMEOUT_MS),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -127,13 +137,20 @@ async function write(
     );
   }
   if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    if (error?.error === "InvalidSwap") {
+      throw new ReaderActionError(
+        "conflict",
+        "Bookmark changed. Refresh and try again.",
+      );
+    }
     throw new ReaderActionError("unavailable", "bookmark write failed");
   }
 }
 
-export interface RemoveTagResult {
-  status: "missing" | "unchanged" | "updated" | "deleted";
-}
+export type RemoveTagResult =
+  | { status: "missing" | "unchanged" | "deleted" }
+  | { status: "updated"; record: RecordState };
 
 /**
  * Remove one tag from a bookmark, deleting the record if it was the only tag,
@@ -143,12 +160,13 @@ export async function removeBookmarkTag(
   session: ReaderSession,
   ref: BookmarkRef,
   tag = "toread",
+  verified?: RecordState,
 ): Promise<RemoveTagResult> {
   validate(ref);
   if (!tag || typeof tag !== "string") {
     throw new ReaderActionError("invalid", "invalid tag");
   }
-  const current = await getRecord(session, ref);
+  const current = verified ?? await getRecord(session, ref);
   if (!current) return { status: "missing" };
   const tags = current.value.tags;
   if (
@@ -156,55 +174,43 @@ export async function removeBookmarkTag(
   ) {
     throw new ReaderActionError("invalid", "bookmark tags were invalid");
   }
-  if (!tags.includes(tag)) return { status: "unchanged" };
+  if (!tagIncludes(tags, tag)) return { status: "unchanged" };
 
-  const remaining = tags.filter((entry) => entry !== tag);
-  const deleted = remaining.length === 0;
-  if (deleted) {
-    await write(session, "deleteRecord", {
-      repo: session.did,
-      collection: ref.collection,
-      rkey: ref.rkey,
-    });
-  } else {
-    await write(session, "putRecord", {
-      repo: session.did,
-      collection: ref.collection,
-      rkey: ref.rkey,
-      record: { ...current.value, tags: remaining },
-      swapRecord: current.cid,
-    });
-  }
-
+  const remaining = tags.filter((entry) => !tagsEqual(entry, tag));
+  if (!remaining.length) return await deleteBookmark(session, ref, current);
+  await write(session, "putRecord", {
+    repo: session.did,
+    collection: ref.collection,
+    rkey: ref.rkey,
+    record: { ...current.value, tags: remaining },
+    swapRecord: current.cid,
+  });
   const after = await getRecord(session, ref);
-  if (deleted) {
-    if (after) {
-      throw new ReaderActionError(
-        "unavailable",
-        "bookmark deletion could not be verified",
-      );
-    }
-    return { status: "deleted" };
-  }
   const afterTags = after?.value.tags;
-  if (!Array.isArray(afterTags) || afterTags.includes(tag)) {
+  if (
+    !Array.isArray(afterTags) ||
+    !afterTags.every((value) => typeof value === "string") ||
+    tagIncludes(afterTags, tag)
+  ) {
     throw new ReaderActionError(
       "unavailable",
       "tag removal could not be verified",
     );
   }
-  return { status: "updated" };
+  return { status: "updated", record: after };
 }
 
 /** Delete a bookmark and verify it is gone. */
 export async function deleteBookmark(
   session: ReaderSession,
   ref: BookmarkRef,
+  verified?: RecordState,
 ): Promise<{ status: "missing" | "deleted" }> {
   validate(ref);
-  const current = await getRecord(session, ref);
+  const current = verified ?? await getRecord(session, ref);
   if (!current) return { status: "missing" };
   await write(session, "deleteRecord", {
+    swapRecord: current.cid,
     repo: session.did,
     collection: ref.collection,
     rkey: ref.rkey,
@@ -219,6 +225,7 @@ export async function deleteBookmark(
 }
 
 export interface SaveBookmarkInput {
+  rkey?: string;
   subject: string;
   tags: string[];
   createdAt?: string;
@@ -257,6 +264,7 @@ export async function saveBookmark(
   if (!NSID_RE.test(collection ?? "")) {
     throw new ReaderActionError("invalid", "invalid collection");
   }
+  if (input.rkey !== undefined) validate({ collection, rkey: input.rkey });
   let parsed: URL;
   try {
     parsed = new URL(input.subject);
@@ -274,10 +282,12 @@ export async function saveBookmark(
       "POST",
       xrpc(session, "createRecord"),
       {
+        signal: AbortSignal.timeout(PDS_TIMEOUT_MS),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           repo: session.did,
           collection,
+          rkey: input.rkey,
           record: { subject: input.subject, createdAt, tags },
         }),
       },
@@ -298,7 +308,10 @@ export async function saveBookmark(
   const uri = body && typeof body.uri === "string" ? body.uri : "";
   const cid = body && typeof body.cid === "string" ? body.cid : "";
   const rkey = uri.split("/").pop() ?? "";
-  if (!rkey || !cid) {
+  if (
+    !rkey || !cid || (input.rkey !== undefined && rkey !== input.rkey) ||
+    uri !== `at://${session.did}/${collection}/${rkey}`
+  ) {
     throw new ReaderActionError(
       "invalid",
       "bookmark save response was invalid",

@@ -338,7 +338,9 @@ export function evaluateRanker(
   for (const split of timeSplits(rows, { minTrain, minTest })) {
     const scorer = scorerFactory(split.train);
     const labels = split.test.map((row) => isPositive(row.label));
-    const scores = split.test.map((row) => scorer(row));
+    const scores = split.test.map(({ id, url, at, title, text, sourceId }) =>
+      scorer({ id, url, at, title, text, sourceId })
+    );
     results.push({
       day: split.day,
       train: split.train.length,

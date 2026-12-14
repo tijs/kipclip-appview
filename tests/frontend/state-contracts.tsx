@@ -681,3 +681,85 @@ Deno.test("stale reading-list enrichment preserves a newer bookmark and stops it
     await view.close();
   }
 });
+
+Deno.test("Test Lab shows Connected without starting authorization and hides Connect", async () => {
+  const { ComailSettings } = await import(
+    "../../frontend/components/ComailSettings.tsx"
+  );
+  const paths: string[] = [];
+  const view = await mount((path) => {
+    paths.push(path);
+    return Promise.resolve(
+      Response.json(
+        path === "/api/comail/status"
+          ? { enabled: true, readerOn: true }
+          : { connection: "connected", spaces: 1 },
+      ),
+    );
+  }, React.createElement(ComailSettings));
+  try {
+    assertEquals(paths, ["/api/comail/status", "/api/comail/connection"]);
+    const rendered = JSON.stringify(view.root.toJSON());
+    assertEquals(rendered.includes("Connected"), true);
+    assertEquals(rendered.includes("Connect Comail"), false);
+  } finally {
+    await view.close();
+  }
+});
+
+Deno.test("reader swipe Undo cancels before any PDS request and preserves all tags", async () => {
+  const originalFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    cb(0);
+    return 0;
+  };
+  const { ReadingList } = await import(
+    "../../frontend/components/ReadingList.tsx"
+  );
+  const calls: string[] = [];
+  const view = await mount((path) => {
+    calls.push(path);
+    return Promise.resolve(
+      Response.json(
+        path === "/api/comail/status"
+          ? { enabled: true, readerOn: true }
+          : { items: [] },
+      ),
+    );
+  }, React.createElement(ReadingList));
+  try {
+    const a = {
+      ...bookmark("test"),
+      tags: ["toread", "keep"],
+      title: "Test",
+      image: "https://test.test/image",
+    };
+    await act(() => view.api.setBookmarks([a]));
+    const card = view.root.root.findByType("article");
+    assertEquals(card.props.tabIndex, 0);
+    await act(() => {
+      card.props.onPointerDown({
+        pointerType: "touch",
+        clientX: 0,
+        clientY: 0,
+      });
+      card.props.onPointerUp({
+        pointerType: "touch",
+        clientX: 120,
+        clientY: 0,
+      });
+    });
+    assertEquals(view.root.root.findAllByType("article").length, 0);
+    const undo = toast.getHistory().findLast((t: any) =>
+      t.description === "Test"
+    ).action;
+    await act(() => undo.onClick());
+    assertEquals(view.root.root.findAllByType("article").length, 1);
+    assertEquals(view.api.bookmarks, [a]);
+    assertEquals(calls.includes("/api/reader/actions"), false);
+    assertEquals(calls.includes("/api/bookmarks"), false);
+  } finally {
+    await view.close();
+    globalThis.requestAnimationFrame = originalFrame;
+  }
+});

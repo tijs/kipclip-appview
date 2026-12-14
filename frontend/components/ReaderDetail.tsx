@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EnrichedBookmark } from "../../shared/types.ts";
 
 export type ReaderAction = "read" | "skip" | "less";
@@ -26,6 +26,16 @@ export function ReaderDetail(
   { bookmark, onClose, onAction }: ReaderDetailProps,
 ) {
   const [busy, setBusy] = useState<ReaderAction | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current!;
+    const previous = document.activeElement;
+    el.showModal();
+    return () => {
+      el.close();
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, []);
   const domain = (() => {
     try {
       return new URL(bookmark.subject).hostname.replace("www.", "");
@@ -44,14 +54,14 @@ export function ReaderDetail(
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/40 flex items-end md:items-center justify-center"
+    <dialog
+      ref={dialog}
+      aria-label={bookmark.title || domain}
+      className="fixed inset-0 m-auto max-md:mb-0 w-full max-w-2xl bg-transparent backdrop:bg-black/40"
+      onCancel={onClose}
       onClick={onClose}
     >
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={bookmark.title || domain}
         onClick={(event) => event.stopPropagation()}
         className="w-full md:max-w-2xl max-h-[90vh] overflow-y-auto bg-white rounded-t-2xl md:rounded-2xl shadow-xl"
       >
@@ -110,6 +120,10 @@ export function ReaderDetail(
             Open article ↗
           </a>
 
+          <p className="text-sm text-gray-600">
+            Skip and Less like this delete the entire bookmark. Read removes the
+            reading-list tag and deletes the bookmark if no tags remain.
+          </p>
           <div className="grid grid-cols-3 gap-2 pt-2">
             {ACTIONS.map(({ action, label, hint }) => (
               <button
@@ -134,6 +148,6 @@ export function ReaderDetail(
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

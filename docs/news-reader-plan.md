@@ -1,7 +1,10 @@
 # Reader redesign: from card voter to newsreader
 
-Status: design settled, implementation in progress on `feat/news-reader`. Scope:
-this is a feature of the Kipclip appview, replacing the standalone news
+The v0.30.0 pilot is limited to the configured accounts. See
+[reader operations](reader-operations.md) for the deployed controls, worker and
+validation gates. The remaining sections include future product plans.
+
+Scope: this is a feature of the Kipclip appview, replacing the standalone news
 recommender. All production runtime code is TypeScript in this workspace. The
 Python prototype lives in the separate `kipclip-news-recommender` repository and
 is a reference and experiment sandbox only; it must not be deployed as the
@@ -12,7 +15,7 @@ product runtime.
 | Topic                 | Decision                                                                                     |
 | --------------------- | -------------------------------------------------------------------------------------------- |
 | Runtime language      | TypeScript for all runtime code; no Go or Python in production                               |
-| Runtimes              | Deno for the web appview, Node for the background worker                                     |
+| Runtimes              | Deno for the appview and ranking worker, llama.cpp for inference                             |
 | Reader list           | All bookmarks tagged `toread`; Kipclip is the source of truth                                |
 | Detail view           | Tap opens detail with skip / less / read / open                                              |
 | Open                  | Original article in a new tab                                                                |
@@ -29,7 +32,7 @@ product runtime.
 | UI                    | Mobile-first for web and iOS                                                                 |
 | Bookmarks             | Public by AT Protocol default; one recommendations opt-in                                    |
 | Social signal         | "People you follow bookmarked this", on by default, weighted low by taste agreement          |
-| Email input           | Comail private Space via one atproto OAuth; per-user feature flag                            |
+| Email input           | Comail private Space via dedicated OAuth; per-user feature flag                              |
 | Privacy promise       | "Kipclip processes your data but never trains across users without opt-in"                   |
 
 ## Target architecture
@@ -54,10 +57,10 @@ Follow graph + public bookmarks (mirror) ──► social feature
                         (PDS via OAuth)
 ```
 
-The appview stays on Deno/Hono/React. The background worker runs on Node so
-native bindings (llama.cpp, ONNX) are available. Shared TypeScript packages hold
-the ranker, calibration, example bank and types. The existing linear model in
-this repo remains a shadow baseline until the LLM ranker beats it on a frozen,
+The appview stays on Deno/Hono/React. The Deno worker calls a local llama.cpp
+service on the same host. Shared TypeScript packages hold the ranker,
+calibration, example bank and types. The existing linear model in this repo
+remains a shadow baseline until the LLM ranker beats it on a frozen,
 time-ordered holdout.
 
 ## Product surfaces
@@ -259,27 +262,15 @@ flag off leaves the previous path untouched.
 
 ### Connect flow
 
-1. Settings (`frontend/components/Settings.tsx`) shows "Comail mail" with a
-   Connect button, gated by the per-user feature flag.
-2. Connect starts an OAuth authorization that includes
-   `space:<COMAIL_SPACE_TYPE>?authority=*&action=read` (or `authority=self` when
-   the user is the Space authority). `spaceType` is required and has no
-   wildcard, so it comes from configuration once discovered (e.g. with pdsls and
-   the user's login).
-3. The current `/login` handler passes only the client-wide scope. The connect
-   flow therefore needs either a scope override in the login handler of
-   `atproto-oauth`, or a dedicated Kipclip route that calls
-   `oauthClient.authorize(handle, { scope: extendedScope })` directly.
-4. The PDS shows a consent screen; the callback stores the new session. This is
-   a re-authorization, not a silent upgrade: existing sessions keep their old
-   scope until consent.
-5. Kipclip records the connection in user settings: space type, authority, skey,
-   granted scopes, timestamp. Disconnect removes it and the flag; the grant can
-   also be revoked at the PDS.
-6. The iOS client uses the same session, so there is one grant per user.
+1. Ordinary login and its metadata only include Kipclip repository scopes.
+2. Connect Comail in Settings → Test Lab starts a separate, mailbox-only grant
+   for the allowlisted account. The callback verifies the same signed-in DID.
+3. Return to `/settings#lab` and show Connected after verifying the configured
+   Space type and account authority. Disconnect drops the local mail grant,
+   Space coordinates and ranking consent. Provider-side revocation is available
+   separately at the PDS.
 
-No end-to-end encryption: the PDS and any app with Space access read the
-content. The privacy promise is processing without cross-user training.
+The privacy promise is processing without cross-user training.
 
 Implemented in the `feat/news-reader` worktree: `lib/space-reader.ts` and
 `tests/space-reader.test.ts` (bounded reads, validated URIs, OAuth scope helper,
@@ -340,16 +331,19 @@ users without opt-in.
 
 ## API contract (web and iOS)
 
-Versioned, authenticated with the existing session:
+The v2 reader API uses the existing session and requires the displayed bookmark
+CID for actions. Planned endpoints are marked below.
 
 - `GET /api/reader?cursor=&sort=rank|new` - items with id, title, source,
   status, raw and calibrated score.
-- `GET /api/reader/:id` - detail: extracted text, image, original URL,
+- Planned `GET /api/reader/:id` - detail: extracted text, image, original URL,
   explanation.
-- `POST /api/reader/actions` - `{ id, action: open|read|skip|less }`.
-- `GET /api/reader/dismissed?offset=&limit=` and
+- `POST /api/reader/actions` -
+  `{ rkey, cid, rankedAt, action: open|read|skip|less }`. Poll pending results
+  at `GET /api/reader/jobs/:id`.
+- Planned `GET /api/reader/dismissed?offset=&limit=` and
   `POST /api/reader/dismissed/:id/restore`.
-- `GET /api/comail/status`, `POST /api/comail/connect`,
+- `GET /api/comail/status`, `POST /connect/comail`,
   `POST /api/comail/disconnect`.
 - `GET /api/learning/export`, `DELETE /api/learning`.
 

@@ -3,46 +3,70 @@
  * Handles login flow and OAuth client metadata.
  */
 
+import { connectMail, finishMail, mailScope } from "../lib/comail/auth.ts";
 import type { App } from "../lib/http-app.ts";
 import { getBaseUrl, getOAuth } from "../lib/oauth-config.ts";
-import { comailReaderEnabledFor, comailScopes } from "../lib/comail.ts";
+import { BASE_OAUTH_SCOPES } from "../lib/oauth-scopes.ts";
+import { comailReaderEnabledFor, comailSpaceType } from "../lib/comail.ts";
 import { getSessionFromRequest } from "../lib/session.ts";
 
 export function registerOAuthRoutes(app: App<any>): App<any> {
   // Login redirect
   app = app.get("/login", (ctx) => getOAuth().handleLogin(ctx.req));
 
-  // Re-authorize with the Comail Space scope. The scope is part of the OAuth
-  // client configuration, so consent happens through the normal login flow.
-  app = app.get("/connect/comail", async (ctx) => {
+  app = app.post("/connect/comail", async (ctx) => {
+    if (
+      ctx.req.headers.get("origin") !== new URL(getBaseUrl()).origin ||
+      (await ctx.req.json().catch(() => null))?.from !== "test-lab"
+    ) return new Response(null, { status: 403 });
     const { session } = await getSessionFromRequest(ctx.req);
-    if (!session) {
-      return new Response(null, {
-        status: 302,
-        headers: { Location: "/login" },
+    if (!session || !comailReaderEnabledFor(session.did)) {
+      return new Response(null, { status: 404 });
+    }
+    try {
+      const url = await connectMail(session.did, session.handle);
+      return Response.json({ url: url.href });
+    } catch {
+      return Response.json({ error: "Could not start Comail authorization" }, {
+        status: 502,
       });
     }
-    if (!comailReaderEnabledFor(session.did)) {
-      return new Response("Not available", { status: 404 });
-    }
-    const target = `/login?handle=${encodeURIComponent(session.handle)}` +
-      `&redirect=${encodeURIComponent("/settings")}`;
-    return new Response(null, { status: 302, headers: { Location: target } });
   });
 
-  // OAuth callback
-  app = app.get("/oauth/callback", (ctx) => getOAuth().handleCallback(ctx.req));
+  app = app.get("/oauth/callback", async (ctx) => {
+    const params = new URL(ctx.req.url).searchParams;
+    if (!params.get("state")?.startsWith("mail-")) {
+      return getOAuth().handleCallback(ctx.req);
+    }
+    const { session } = await getSessionFromRequest(ctx.req);
+    try {
+      if (session && await finishMail(session.did, params)) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "/settings#lab" },
+        });
+      }
+    } catch { /* never echo authorization details */ }
+    return new Response(
+      "Comail authorization failed. Return to Test Lab and reconnect with the same account.",
+      { status: 403 },
+    );
+  });
 
   // OAuth client metadata (required by AT Protocol OAuth)
-  app = app.get("/oauth-client-metadata.json", () => {
+  function metadata(mail = false) {
+    if (mail && !comailSpaceType()) return new Response(null, { status: 404 });
     const baseUrl = getBaseUrl();
     return new Response(
       JSON.stringify({
-        client_name: "kipclip",
-        client_id: `${baseUrl}/oauth-client-metadata.json`,
+        client_name: mail ? "kipclip · Comail reader" : "kipclip",
+        client_id: baseUrl +
+          (mail
+            ? "/comail-client-metadata.json"
+            : "/oauth-client-metadata.json"),
         client_uri: baseUrl,
         redirect_uris: [`${baseUrl}/oauth/callback`],
-        scope: comailScopes(),
+        scope: mail ? mailScope() : BASE_OAUTH_SCOPES,
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         application_type: "web",
@@ -57,7 +81,8 @@ export function registerOAuthRoutes(app: App<any>): App<any> {
         },
       },
     );
-  });
-
+  }
+  app = app.get("/oauth-client-metadata.json", () => metadata());
+  app = app.get("/comail-client-metadata.json", () => metadata(true));
   return app;
 }

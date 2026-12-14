@@ -40,6 +40,7 @@ export interface RankWorkerOptions {
   now?: () => string;
   signal?: AbortSignal;
   maxItems?: number;
+  persist?: (input: import("./rankings.ts").RankingInput) => Promise<void>;
 }
 
 export interface RankedCandidate {
@@ -90,6 +91,7 @@ export async function rankReaderCandidates(
     now,
     signal,
     maxItems = 500,
+    persist = (input) => saveRanking(db, did, input),
   }: RankWorkerOptions,
 ): Promise<RankedCandidate[]> {
   const unique: RankingCandidate[] = [];
@@ -106,7 +108,7 @@ export async function rankReaderCandidates(
   if (!unique.length) return [];
 
   const [signals, preferences] = await Promise.all([
-    listSignals(db, did),
+    listSignals(db, did, { limit: "all" }),
     getReaderPreferences(db, did),
   ]);
   const anchors = new AnchorIndex(
@@ -118,27 +120,26 @@ export async function rankReaderCandidates(
     cache.set(key, value);
   }
 
-  const results = await rankItems(unique, {
-    modelId,
-    summary: summary ?? preferences?.summary ?? "",
-    anchors,
-    cache,
-    signal,
-    score: (prompt) => scorer.score(prompt),
-  });
-
-  const byId = new Map(unique.map((item) => [item.id, item]));
   const at = now?.();
   const ranked: RankedCandidate[] = [];
-  for (const result of results) {
-    const item = byId.get(result.id);
-    if (!item) continue;
+  // Persist incrementally so an interrupted page can resume from cached scores.
+  for (const item of unique) {
+    if (signal?.aborted) break;
+    const [result] = await rankItems([item], {
+      modelId,
+      summary: summary ?? preferences?.summary ?? "",
+      anchors,
+      cache,
+      signal,
+      score: (prompt) => scorer.score(prompt),
+    });
+    if (!result) break;
     const response = result.response;
     const calibrated = response
       ? predictCalibrated(calibration, response.score)
       : null;
     if (response) {
-      await saveRanking(db, did, {
+      await persist({
         url: item.url,
         title: item.title,
         modelId,

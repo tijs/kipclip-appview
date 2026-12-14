@@ -1,12 +1,4 @@
-/**
- * OAuth scopes: granular permissions for only the collections Kipclip uses.
- *
- * The Space scope is only appended when a Comail Space type is configured.
- * The reader feature itself stays gated per user (see `lib/comail.ts`), so
- * consenting to the scope never exposes mail by itself.
- */
-import { spaceReadScope } from "./space-scope.ts";
-
+/** Ordinary sign-in never requests access to private mail. */
 export const BASE_OAUTH_SCOPES = "atproto " +
   "repo:community.lexicon.bookmarks.bookmark?action=create " +
   "repo:community.lexicon.bookmarks.bookmark?action=read " +
@@ -23,9 +15,3 @@ export const BASE_OAUTH_SCOPES = "atproto " +
   "repo:com.kipclip.preferences?action=create " +
   "repo:com.kipclip.preferences?action=read " +
   "repo:com.kipclip.preferences?action=update";
-
-/** Full scope string, with the Space read scope when a type is configured. */
-export function oauthScopes(spaceType?: string | null): string {
-  if (!spaceType) return BASE_OAUTH_SCOPES;
-  return `${BASE_OAUTH_SCOPES} ${spaceReadScope(spaceType)}`;
-}

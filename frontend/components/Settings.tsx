@@ -28,6 +28,7 @@ export function Settings() {
   const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
     tabFromHash(globalThis.location?.hash)
   );
+  const [hasData, setHasData] = useState(false);
   const [labEnabled, setLabEnabled] = useState(false);
   const [readingListTag, setReadingListTag] = useState(
     preferences.readingListTag,
@@ -90,14 +91,14 @@ export function Settings() {
     settings.instapaperUsername,
   ]);
 
-  // The reader lab is a per-account feature flag; hide its tab entirely
-  // for accounts outside the allowlist.
+  // The tab is universal. Only enrolled accounts can start experiments.
   useEffect(() => {
     let cancelled = false;
     apiGet("/api/comail/status")
       .then((response) => response.ok ? response.json() : null)
       .then((body) => {
         if (cancelled) return;
+        setHasData(body?.hasData === true);
         setLabEnabled(body?.enabled === true);
       })
       .catch(() => {
@@ -576,6 +577,8 @@ export function Settings() {
               <LearningDataSettings />
             </>
           )
+          : hasData
+          ? <LearningDataSettings />
           : (
             <p className="text-gray-500 text-sm">
               No active experiments right now.

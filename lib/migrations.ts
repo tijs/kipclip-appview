@@ -2,6 +2,8 @@
 // SQLiteStorage creates iron_session_storage automatically on first use.
 // Migration 005 backfills columns added in atproto-storage@1.1.0 for existing installs.
 
+import { PILOT_SCHEMA_SQL } from "./reader/pilot.ts";
+import { READER_DISPATCH_SCHEMA_SQL } from "./reader/dispatcher.ts";
 import { db } from "./db.ts";
 import { MIRROR_MIGRATIONS } from "../mirror/schema.ts";
 import { READER_SCHEMA_SQL } from "./reader/store.ts";
@@ -136,6 +138,11 @@ const NON_MIRROR_MIGRATIONS: Array<{
     version: "022",
     description: "Log reader auto-save gate decisions",
     sql: READER_GATE_SCHEMA_SQL,
+  },
+  {
+    version: "023",
+    description: "Reader action snapshots and shadow runs",
+    sql: READER_DISPATCH_SCHEMA_SQL + ";" + PILOT_SCHEMA_SQL,
   },
 ];
 

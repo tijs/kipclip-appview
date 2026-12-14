@@ -7,6 +7,7 @@ import { useMarkAsRead } from "../hooks/useMarkAsRead.ts";
 import { toast } from "sonner";
 import { Tag } from "./Tag.tsx";
 import { type ReaderAction, ReaderDetail } from "./ReaderDetail.tsx";
+import { ReaderSuggestions } from "./ReaderSuggestions.tsx";
 import { apiGet, apiPost } from "../utils/api.ts";
 
 function ReadingListCard(
@@ -60,6 +61,17 @@ function ReadingListCard(
 
   return (
     <article
+      role={readerEnabled ? "button" : undefined}
+      tabIndex={readerEnabled ? 0 : undefined}
+      onKeyDown={(event) => {
+        if (readerEnabled && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          onOpen(bookmark);
+        }
+      }}
+      onPointerCancel={() => {
+        swipeStart.current = null;
+      }}
       onClick={handleClick}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
@@ -281,11 +293,12 @@ export function ReadingList() {
     setReadingListSearchQuery,
     updateBookmark,
     deleteBookmark,
-    addBookmark,
   } = useApp();
   const [detail, setDetail] = useState<EnrichedBookmark | null>(null);
   const [readerEnabled, setReaderEnabled] = useState(false);
-  const [rankingOrder, setRankingOrder] = useState<Map<string, number>>(
+  const [rankingOrder, setRankingOrder] = useState<
+    Map<string, { index: number; rankedAt?: string }>
+  >(
     new Map(),
   );
 
@@ -309,56 +322,100 @@ export function ReadingList() {
   useEffect(() => {
     if (!readerEnabled) return;
     let cancelled = false;
-    apiGet("/api/reader?sort=rank&limit=500")
-      .then((response) => response.ok ? response.json() : null)
-      .then((body) => {
-        if (cancelled || !body || !Array.isArray(body.items)) return;
-        const order = new Map<string, number>();
+    let generation = 0;
+    async function refresh() {
+      const request = ++generation;
+      const order = new Map<string, { index: number; rankedAt?: string }>();
+      let cursor = "0";
+      do {
+        const response = await apiGet(
+          "/api/reader?sort=rank&limit=500&cursor=" +
+            encodeURIComponent(cursor),
+        );
+        if (!response.ok || cancelled) return;
+        const body = await response.json();
         for (const item of body.items) {
-          if (item && typeof item.id === "string") {
-            order.set(
-              item.id,
-              typeof item.calibrated === "number"
-                ? item.calibrated
-                : typeof item.score === "number"
-                ? item.score
-                : -1,
-            );
-          }
+          order.set(item.id, { index: order.size, rankedAt: item.rankedAt });
         }
-        setRankingOrder(order);
-      })
-      .catch(() => {
-        // The list still works newest-first when rankings are unavailable.
-      });
+        if (!body.cursor || Number(body.cursor) <= Number(cursor)) break;
+        cursor = body.cursor;
+      } while (!cancelled);
+      if (!cancelled && request === generation) setRankingOrder(order);
+    }
+    const load = () =>
+      void refresh().catch(() => {/* Keep the local list offline. */});
+    load();
+    globalThis.addEventListener("focus", load);
     return () => {
       cancelled = true;
+      globalThis.removeEventListener("focus", load);
     };
-  }, [readerEnabled]);
+  }, [readerEnabled, readingListBookmarks]);
 
+  const [hidden, setHidden] = useState(new Set<string>());
+  const pendingActions = useRef(new Map<string, () => void>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      for (const cancel of pendingActions.current.values()) cancel();
+    };
+  }, []);
   const displayedReadingList = useMemo(() => {
-    if (rankingOrder.size === 0) return filteredReadingList;
-    const rankOf = (bookmark: EnrichedBookmark) =>
-      rankingOrder.get(bookmark.uri.split("/").pop() ?? "") ?? -1;
-    return [...filteredReadingList].sort((a, b) =>
-      rankOf(b) - rankOf(a) ||
-      (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
-    );
-  }, [filteredReadingList, rankingOrder]);
+    const position = (item: EnrichedBookmark) =>
+      rankingOrder.get(item.uri.split("/").pop()!)?.index ?? Infinity;
+    return filteredReadingList.filter((item) => !hidden.has(item.uri)).sort((
+      a,
+      b,
+    ) => position(a) - position(b));
+  }, [filteredReadingList, rankingOrder, hidden]);
 
-  async function undoDismiss(bookmark: EnrichedBookmark) {
+  async function send(
+    bookmark: EnrichedBookmark,
+    action: ReaderAction | "open",
+  ) {
+    const rkey = bookmark.uri.split("/").pop()!;
     try {
-      const response = await apiPost("/api/bookmarks", {
-        url: bookmark.subject,
-        tags: bookmark.tags ?? [],
+      let response = await apiPost("/api/reader/actions", {
+        rkey,
+        action,
+        cid: bookmark.cid,
+        rankedAt: rankingOrder.get(rkey)?.rankedAt,
       });
-      if (!response.ok) throw new Error("Could not restore bookmark");
-      const data = await response.json();
-      if (data?.bookmark) addBookmark(data.bookmark);
+      let body = await response.json();
+      if (response.status === 202 && body.queued) {
+        toast("Waiting for your server. The change is pending.");
+        for (let i = 0; i < 80 && response.status === 202; i++) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, i < 3 ? 2000 : 10000)
+          );
+          if (!mounted.current) return false;
+          response = await apiGet("/api/reader/jobs/" + body.jobId);
+          body = await response.json();
+        }
+      }
+      if (response.status === 202) {
+        toast("Still pending. Refresh later to check your library.");
+        return false;
+      }
+      if (!response.ok || !body.success) {
+        throw new Error(
+          body?.error || "Could not confirm the change. Refresh your library.",
+        );
+      }
+      if (action === "open" || !mounted.current) return true;
+      if (body.bookmark === "deleted" || body.bookmark === "missing") {
+        deleteBookmark(bookmark.uri);
+      } else if (body.bookmark === "updated") {
+        updateBookmark({ ...bookmark, cid: body.cid, tags: body.tags });
+      }
+      return true;
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not restore bookmark",
-      );
+      if (action !== "open") {
+        toast.error(error instanceof Error ? error.message : "Action failed");
+      }
+      return false;
     }
   }
 
@@ -366,38 +423,49 @@ export function ReadingList() {
     bookmark: EnrichedBookmark,
     action: ReaderAction,
   ): Promise<boolean> {
-    const rkey = bookmark.uri.split("/").pop() ?? "";
-    try {
-      const response = await apiPost("/api/reader/actions", { rkey, action });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error || "Action failed");
-      }
-      if (action === "read") {
-        updateBookmark({
-          ...bookmark,
-          tags: (bookmark.tags ?? []).filter((tag) =>
-            tag !== preferences.readingListTag
-          ),
-        });
-      } else {
-        deleteBookmark(bookmark.uri);
-        toast("Dismissed", {
-          description: bookmark.title || bookmark.subject,
-          duration: 6_000,
-          action: {
-            label: "Undo",
-            onClick: () => {
-              void undoDismiss(bookmark);
-            },
-          },
+    const key = bookmark.uri;
+    if (pendingActions.current.has(key)) return false;
+    const restore = () => {
+      pendingActions.current.delete(key);
+      if (mounted.current) {
+        setHidden((previous) => {
+          const next = new Set(previous);
+          next.delete(key);
+          return next;
         });
       }
-      return true;
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Action failed");
-      return false;
+    };
+    if (action === "read") {
+      pendingActions.current.set(key, () => {});
+      try {
+        return await send(bookmark, action);
+      } finally {
+        restore();
+      }
     }
+    setHidden((previous) => new Set(previous).add(key));
+    let active = true;
+    const timer = setTimeout(() => {
+      active = false;
+      toast.dismiss(id);
+      pendingActions.current.set(key, () => {});
+      void send(bookmark, action).finally(restore);
+    }, 6000);
+    const cancel = () => {
+      if (!active) return;
+      active = false;
+      clearTimeout(timer);
+      toast.dismiss(id);
+      restore();
+    };
+    const id = toast("Deleting this bookmark and all its tags", {
+      description: bookmark.title || bookmark.subject,
+      duration: Infinity,
+      action: { label: "Undo", onClick: cancel },
+      onDismiss: cancel,
+    });
+    pendingActions.current.set(key, cancel);
+    return true;
   }
   const dateFormat = preferences.dateFormat as DateFormatOption;
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -421,6 +489,7 @@ export function ReadingList() {
   if (readingListBookmarks.length === 0) {
     return (
       <div className="flex flex-col md:flex-row flex-1 md:overflow-hidden">
+        {readerEnabled && <ReaderSuggestions />}
         <ReadingListEmpty tagName={preferences.readingListTag} />
       </div>
     );
@@ -431,6 +500,7 @@ export function ReadingList() {
       <ReadingListTagSidebar />
       <main className="flex-1 px-4 py-8 md:overflow-y-auto">
         <div className="max-w-3xl mx-auto">
+          {readerEnabled && <ReaderSuggestions />}
           {/* Desktop header with search */}
           <div className="hidden md:block mb-6">
             <div className="flex items-center justify-between mb-4">
@@ -523,6 +593,13 @@ export function ReadingList() {
               article{filteredReadingList.length !== 1 ? "s" : ""}
             </p>
           </div>
+          {readerEnabled && (
+            <p className="text-sm text-gray-600 mb-3">
+              Swipe left to skip or right for less like this. Both delete the
+              entire bookmark, including other tags. You have six seconds to
+              undo.
+            </p>
+          )}
           {filteredReadingList.length === 0
             ? (
               <div className="text-center py-12 text-gray-500">
@@ -538,7 +615,10 @@ export function ReadingList() {
                     dateFormat={dateFormat}
                     readerEnabled={readerEnabled}
                     onMarkAsRead={markAsRead}
-                    onOpen={setDetail}
+                    onOpen={(bookmark) => {
+                      setDetail(bookmark);
+                      void send(bookmark, "open");
+                    }}
                     onSwipe={(item, action) => void performAction(item, action)}
                   />
                 ))}

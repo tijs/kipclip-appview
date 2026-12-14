@@ -46,12 +46,12 @@ class FakePds implements ReaderSession {
       return Promise.resolve(
         record
           ? Response.json({ cid: record.cid, value: record.value })
-          : new Response(null, { status: 400 }),
+          : Response.json({ error: "RecordNotFound" }, { status: 400 }),
       );
     }
     if (path === "createRecord") {
       this.revision++;
-      const newRkey = "3knew";
+      const newRkey = body.rkey ?? "3knew";
       this.records.set(newRkey, {
         cid: `cid-${this.revision}`,
         value: body.record,
@@ -92,7 +92,10 @@ Deno.test("removing one of several tags updates and verifies the record", async 
     createdAt: "x",
   });
   const result = await removeBookmarkTag(pds, REF);
-  assertEquals(result, { status: "updated" });
+  assertEquals(result, {
+    status: "updated",
+    record: pds.records.get(REF.rkey)!,
+  });
   assertEquals(pds.records.get(REF.rkey)?.value.tags, ["swift"]);
   assertEquals(pds.calls.map((call) => call.path), [
     "getRecord",
@@ -226,4 +229,24 @@ Deno.test("adding a tag to an existing bookmark updates and verifies it", async 
   assertEquals(await addBookmarkTag(pds, REF, "toread"), {
     status: "unchanged",
   });
+});
+
+Deno.test("unknown 400 and 404 failures never prove absence", async () => {
+  const pds = new FakePds();
+  for (const status of [400, 404]) {
+    pds.failWith = Response.json({ error: "InvalidRequest" }, { status });
+    await assertRejects(() => deleteBookmark(pds, REF), ReaderActionError);
+    pds.failWith = Response.json({ error: "RecordNotFound" }, { status });
+    assertEquals(await deleteBookmark(pds, REF), { status: "missing" });
+  }
+});
+
+Deno.test("save uses the supplied durable record key", async () => {
+  const pds = new FakePds();
+  const saved = await saveBookmark(pds, COLLECTION, {
+    subject: "https://a.test/",
+    tags: ["Later"],
+    rkey: "stable",
+  });
+  assertEquals(saved.rkey, "stable");
 });

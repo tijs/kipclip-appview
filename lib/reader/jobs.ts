@@ -9,6 +9,8 @@
  * Errors are stored as short codes, never PDS response text.
  */
 import type { DbExecutor } from "../db.ts";
+import type { ReaderActionResponse } from "../../shared/reader-contract.ts";
+import { changed, type ReaderSnapshot } from "./service.ts";
 
 export const READER_JOB_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS reader_action_jobs (
@@ -53,9 +55,13 @@ export interface ReaderJob {
   availableAt: string;
   createdAt: string;
   updatedAt: string;
+  snapshot: ReaderSnapshot | null;
+  writeStarted: boolean;
+  result: ReaderActionResponse | null;
 }
 
 export interface ReaderJobInput {
+  snapshot: ReaderSnapshot;
   did: string;
   rkey: string;
   collection: string;
@@ -95,11 +101,14 @@ function toJob(row: unknown[]): ReaderJob {
     availableAt: String(row[8]),
     createdAt: String(row[9]),
     updatedAt: String(row[10]),
+    snapshot: row[11] ? JSON.parse(String(row[11])) : null,
+    writeStarted: Number(row[12]) === 1,
+    result: row[13] ? JSON.parse(String(row[13])) : null,
   };
 }
 
 const JOB_COLUMNS =
-  "id, did, rkey, collection, action, status, attempts, last_error, available_at, created_at, updated_at";
+  "id, did, rkey, collection, action, status, attempts, last_error, available_at, created_at, updated_at, snapshot, write_started, result";
 
 /**
  * Enqueue an action, returning the id.
@@ -114,62 +123,57 @@ export async function enqueueReaderAction(
 ): Promise<number> {
   validate(input);
   const at = iso(now);
-  const existing = await db.execute({
-    sql: `SELECT id FROM reader_action_jobs
-      WHERE did = ? AND rkey = ? AND action = ? AND status IN ('pending', 'running')
-      LIMIT 1`,
-    args: [input.did, input.rkey, input.action],
+  const inserted = await db.execute({
+    sql: `INSERT INTO reader_action_jobs
+      (did, rkey, collection, action, available_at, created_at, updated_at, snapshot)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`,
+    args: [
+      input.did,
+      input.rkey,
+      input.collection,
+      input.action,
+      at,
+      at,
+      at,
+      JSON.stringify(input.snapshot),
+    ],
   });
-  if (existing.rows.length) return Number(existing.rows[0][0]);
-  try {
-    const inserted = await db.execute({
-      sql: `INSERT INTO reader_action_jobs
-        (did, rkey, collection, action, available_at, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      args: [
-        input.did,
-        input.rkey,
-        input.collection,
-        input.action,
-        at,
-        at,
-        at,
-      ],
-    });
-    return Number(inserted.rows[0][0]);
-  } catch (error) {
-    // A concurrent enqueue won the unique index: reuse its job.
-    const again = await db.execute({
-      sql: `SELECT id FROM reader_action_jobs
-        WHERE did = ? AND rkey = ? AND action = ? AND status IN ('pending', 'running')
-        LIMIT 1`,
-      args: [input.did, input.rkey, input.action],
-    });
-    if (again.rows.length) return Number(again.rows[0][0]);
-    throw error;
-  }
+  if (inserted.rows.length) return Number(inserted.rows[0][0]);
+  const existing = await db.execute({
+    sql: `SELECT id, action, snapshot FROM reader_action_jobs
+      WHERE did = ? AND rkey = ? AND status IN ('pending', 'running')`,
+    args: [input.did, input.rkey],
+  });
+  const row = existing.rows[0];
+  if (
+    !row || row[1] !== input.action ||
+    JSON.parse(String(row[2]))?.cid !== input.snapshot.cid
+  ) changed();
+  return Number(row[0]);
 }
 
 /** Claim the oldest ready job, marking it running. */
 export async function claimReaderJob(
   db: DbExecutor,
-  { now, maxAttempts = MAX_ATTEMPTS, did }: {
+  { now, did, id }: {
+    id?: number;
     now?: string;
-    maxAttempts?: number;
     /** Restrict to one account, so a session only runs its own jobs. */
     did?: string;
   } = {},
 ): Promise<ReaderJob | null> {
   const at = iso(now);
-  const scope = did ? " AND did = ?" : "";
-  const args: unknown[] = [at, at, maxAttempts];
+  const scope = (did ? " AND did = ?" : "") +
+    (id !== undefined ? " AND id = ?" : "");
+  const args: unknown[] = [at, at, MAX_ATTEMPTS];
   if (did) args.push(did);
+  if (id !== undefined) args.push(id);
   const result = await db.execute({
     sql: `UPDATE reader_action_jobs
       SET status = 'running', attempts = attempts + 1, updated_at = ?
       WHERE id = (
         SELECT id FROM reader_action_jobs
-        WHERE status = 'pending' AND available_at <= ? AND attempts < ?${scope}
+        WHERE status = 'pending' AND available_at <= ? AND (attempts < ? OR (attempts = ${MAX_ATTEMPTS} AND write_started=1))${scope}
         ORDER BY id LIMIT 1
       )
       RETURNING ${JOB_COLUMNS}`,
@@ -190,49 +194,47 @@ export async function getReaderJob(
   return result.rows.length ? toJob(result.rows[0]) : null;
 }
 
+/** The attempt counter fences late results from a previous lease. */
 export async function completeReaderJob(
   db: DbExecutor,
-  id: number,
+  job: ReaderJob,
+  result: ReaderActionResponse,
   { now }: { now?: string } = {},
 ): Promise<void> {
-  await db.execute({
-    sql: `UPDATE reader_action_jobs
-      SET status = 'done', last_error = NULL, updated_at = ?
-      WHERE id = ? AND status = 'running'`,
-    args: [iso(now), id],
+  const update = await db.execute({
+    sql:
+      `UPDATE reader_action_jobs SET status='done', last_error=NULL, updated_at=?, result=?, snapshot=NULL
+          WHERE id=? AND status='running' AND attempts=?`,
+    args: [iso(now), JSON.stringify(result), job.id, job.attempts],
   });
+  if (!update.rowsAffected) changed();
 }
 
-/**
- * Record a failure. Retries with linear backoff until `maxAttempts`, then
- * stays failed for inspection. `code` must be a short classification.
- */
 export async function failReaderJob(
   db: DbExecutor,
-  id: number,
+  job: ReaderJob,
   code: string,
   { now }: { now?: string } = {},
 ): Promise<ReaderJobStatus> {
   const at = iso(now);
-  const bounded = String(code ?? "unavailable").slice(0, 64) || "unavailable";
-  const current = await db.execute({
-    sql: "SELECT attempts FROM reader_action_jobs WHERE id = ?",
-    args: [id],
-  });
-  const attempts = Number(current.rows[0]?.[0] ?? 0);
-  const exhausted = attempts >= MAX_ATTEMPTS;
-  const retryAt = new Date(Date.parse(at) + 60_000 * Math.max(attempts, 1))
+  // If the final write may have reached the PDS, allow one read-only
+  // reconciliation pass. The dispatcher forbids another external write.
+  const terminal = job.attempts > MAX_ATTEMPTS ||
+    (job.attempts === MAX_ATTEMPTS && !job.writeStarted) ||
+    code !== "unavailable";
+  const retryAt = new Date(Date.parse(at) + 60_000 * job.attempts)
     .toISOString();
+  const status = terminal ? "failed" : "pending";
   await db.execute({
-    sql: `UPDATE reader_action_jobs
-      SET status = ?, last_error = ?, available_at = ?, updated_at = ?
-      WHERE id = ?`,
-    args: [exhausted ? "failed" : "pending", bounded, retryAt, at, id],
+    sql:
+      `UPDATE reader_action_jobs SET status=?, last_error=?, available_at=?, updated_at=?
+          WHERE id=? AND status='running' AND attempts=?`,
+    args: [status, code.slice(0, 64), retryAt, at, job.id, job.attempts],
   });
-  return exhausted ? "failed" : "pending";
+  return status;
 }
 
-/** Return jobs stuck running (for example after a crash) to the queue. */
+/** A crashed last attempt must not become an unclaimable pending job. */
 export async function recoverStaleReaderJobs(
   db: DbExecutor,
   { now, staleAfterMs = 5 * 60_000 }: { now?: string; staleAfterMs?: number } =
@@ -242,45 +244,10 @@ export async function recoverStaleReaderJobs(
   const cutoff = new Date(Date.parse(at) - staleAfterMs).toISOString();
   const result = await db.execute({
     sql: `UPDATE reader_action_jobs
-      SET status = 'pending', updated_at = ?
+      SET status = CASE WHEN attempts > ? OR (attempts = ? AND write_started=0) THEN 'failed' ELSE 'pending' END,
+      last_error = 'interrupted', updated_at = ?
       WHERE status = 'running' AND updated_at < ?`,
-    args: [at, cutoff],
+    args: [MAX_ATTEMPTS, MAX_ATTEMPTS, at, cutoff],
   });
   return result.rowsAffected;
-}
-
-export interface ProcessJobsOptions {
-  run: (job: ReaderJob) => Promise<void>;
-  limit?: number;
-  now?: () => string;
-  /** Restrict the drain to one account. */
-  did?: string;
-}
-
-/**
- * Drain ready jobs through `run`. A failed job is rescheduled (or marked
- * failed) instead of stopping the batch.
- */
-export async function processReaderJobs(
-  db: DbExecutor,
-  { run, limit = 10, now, did }: ProcessJobsOptions,
-): Promise<{ done: number; failed: number }> {
-  let done = 0;
-  let failed = 0;
-  for (let index = 0; index < limit; index++) {
-    const job = await claimReaderJob(db, { now: now?.(), did });
-    if (!job) break;
-    try {
-      await run(job);
-      await completeReaderJob(db, job.id, { now: now?.() });
-      done++;
-    } catch (error) {
-      const code = error && typeof error === "object" && "code" in error
-        ? String((error as { code: unknown }).code)
-        : "unavailable";
-      const status = await failReaderJob(db, job.id, code, { now: now?.() });
-      if (status === "failed") failed++;
-    }
-  }
-  return { done, failed };
 }

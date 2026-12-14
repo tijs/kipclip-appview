@@ -58,7 +58,18 @@ function acceptable(url: string): boolean {
       return false;
     }
     const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-    if (!host.includes(".")) return false;
+    if (!host.includes(".") || parsed.username || parsed.password) return false;
+    const path = decodeURIComponent(parsed.pathname);
+    if (
+      /(?:^|\/)(?:sign-?in|log-?in|account|reset|receipt|verify|auth|invoice|magic|confirm|activate|checkout|invite|redirect|click)(?:\/|$)/i
+        .test(path)
+    ) return false;
+    if (
+      [...parsed.searchParams.keys()].some((key) =>
+        /token|secret|signature|session|auth|email|password|code|recipient|^key$|^sig$/i
+          .test(key)
+      )
+    ) return false;
     if (NOISE_HOSTS.has(host)) return false;
     if (NOISE_PATH.test(parsed.pathname + parsed.search)) return false;
     if (NOISE_EXT.test(parsed.pathname)) return false;

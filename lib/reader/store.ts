@@ -132,10 +132,12 @@ export async function recordSignal(
 export async function listSignals(
   db: DbExecutor,
   did: string,
-  { limit = DEFAULT_LIMIT }: { limit?: number } = {},
+  { limit = DEFAULT_LIMIT }: { limit?: number | "all" } = {},
 ): Promise<StoredSignal[]> {
   requireDid(did);
-  const count = Math.max(1, Math.min(Math.trunc(limit), MAX_LIMIT));
+  const count = limit === "all"
+    ? -1
+    : Math.max(1, Math.min(Math.trunc(limit), MAX_LIMIT));
   const result = await db.execute({
     sql:
       `SELECT article_url, article_title, action, label, score, model_version, created_at
@@ -160,9 +162,15 @@ export async function latestLabels(
   did: string,
 ): Promise<Map<string, Exclude<SignalLabel, "impression">>> {
   const labels = new Map<string, Exclude<SignalLabel, "impression">>();
-  for (const signal of await listSignals(db, did, { limit: MAX_LIMIT })) {
-    if (signal.label === "impression" || labels.has(signal.url)) continue;
-    labels.set(signal.url, signal.label);
+  requireDid(did);
+  const rows = await db.execute({
+    sql: `SELECT article_url, label FROM (
+    SELECT article_url,label, ROW_NUMBER() OVER (PARTITION BY article_url ORDER BY created_at DESC,id DESC) AS position
+    FROM reader_signals WHERE did=? AND label!='impression') WHERE position=1`,
+    args: [did],
+  });
+  for (const [url, label] of rows.rows) {
+    labels.set(String(url), label as Exclude<SignalLabel, "impression">);
   }
   return labels;
 }
@@ -183,15 +191,6 @@ export interface ReaderPreferencesPatch {
   spaceSkey?: string | null;
   enabled?: boolean;
 }
-
-const EMPTY_PREFERENCES: ReaderPreferences = {
-  summary: "",
-  spaceType: null,
-  spaceAuthority: null,
-  spaceSkey: null,
-  enabled: false,
-  updatedAt: "",
-};
 
 /** Read one user's reader preferences, or null when none exist. */
 export async function getReaderPreferences(
@@ -223,60 +222,37 @@ export async function setReaderPreferences(
   patch: ReaderPreferencesPatch,
 ): Promise<ReaderPreferences> {
   requireDid(did);
-  const current = await getReaderPreferences(db, did) ?? EMPTY_PREFERENCES;
-  const next: ReaderPreferences = {
-    summary: patch.summary === undefined
-      ? current.summary
-      : bounded(patch.summary, MAX_SUMMARY),
-    spaceType: patch.spaceType === undefined
-      ? current.spaceType
-      : patch.spaceType,
-    spaceAuthority: patch.spaceAuthority === undefined
-      ? current.spaceAuthority
-      : patch.spaceAuthority,
-    spaceSkey: patch.spaceSkey === undefined
-      ? current.spaceSkey
-      : patch.spaceSkey,
-    enabled: patch.enabled === undefined ? current.enabled : patch.enabled,
-    updatedAt: new Date().toISOString(),
-  };
+  const fields: [string, string | number | null][] = [[
+    "updated_at",
+    new Date().toISOString(),
+  ]];
+  if (patch.summary !== undefined) {
+    fields.push(["preference_summary", bounded(patch.summary, MAX_SUMMARY)]);
+  }
+  if (patch.spaceType !== undefined) {
+    fields.push(["space_type", patch.spaceType]);
+  }
+  if (patch.spaceAuthority !== undefined) {
+    fields.push(["space_authority", patch.spaceAuthority]);
+  }
+  if (patch.spaceSkey !== undefined) {
+    fields.push(["space_skey", patch.spaceSkey]);
+  }
+  if (patch.enabled !== undefined) {
+    fields.push(["feature_enabled", Number(patch.enabled)]);
+  }
+  const names = fields.map(([name]) => name);
   await db.execute({
-    sql: `INSERT INTO reader_preferences
-      (did, preference_summary, space_type, space_authority, space_skey, feature_enabled, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(did) DO UPDATE SET
-        preference_summary = excluded.preference_summary,
-        space_type = excluded.space_type,
-        space_authority = excluded.space_authority,
-        space_skey = excluded.space_skey,
-        feature_enabled = excluded.feature_enabled,
-        updated_at = excluded.updated_at`,
-    args: [
-      did,
-      next.summary,
-      next.spaceType,
-      next.spaceAuthority,
-      next.spaceSkey,
-      next.enabled ? 1 : 0,
-      next.updatedAt,
-    ],
+    sql: `INSERT INTO reader_preferences (did,${names.join(",")}${
+      patch.enabled === undefined ? ",feature_enabled" : ""
+    })
+  VALUES (?,${names.map(() => "?").join(",")}${
+      patch.enabled === undefined ? ",1" : ""
+    })
+  ON CONFLICT(did) DO UPDATE SET ${
+      names.map((name) => name + "=excluded." + name).join(",")
+    }`,
+    args: [did, ...fields.map(([, value]) => value)],
   });
-  return next;
-}
-
-/** Delete a user's learning data; returns how many rows were removed. */
-export async function deleteLearningData(
-  db: DbExecutor,
-  did: string,
-): Promise<number> {
-  requireDid(did);
-  const signals = await db.execute({
-    sql: "DELETE FROM reader_signals WHERE did = ?",
-    args: [did],
-  });
-  const preferences = await db.execute({
-    sql: "DELETE FROM reader_preferences WHERE did = ?",
-    args: [did],
-  });
-  return signals.rowsAffected + preferences.rowsAffected;
+  return (await getReaderPreferences(db, did))!;
 }

@@ -51,7 +51,7 @@ export function fitIsotonic(
   usable.sort((a, b) => a.score - b.score);
 
   // Group equal scores so the result has strictly increasing thresholds.
-  type Block = { score: number; sum: number; weight: number };
+  type Block = { start: number; score: number; sum: number; weight: number };
   const blocks: Block[] = [];
   for (const sample of usable) {
     const last = blocks[blocks.length - 1];
@@ -59,7 +59,12 @@ export function fitIsotonic(
       last.sum += sample.outcome;
       last.weight += 1;
     } else {
-      blocks.push({ score: sample.score, sum: sample.outcome, weight: 1 });
+      blocks.push({
+        start: sample.score,
+        score: sample.score,
+        sum: sample.outcome,
+        weight: 1,
+      });
     }
   }
 
@@ -75,6 +80,7 @@ export function fitIsotonic(
       const right = pooled.pop()!;
       const left = pooled.pop()!;
       pooled.push({
+        start: left.start,
         score: right.score,
         sum: left.sum + right.sum,
         weight: left.weight + right.weight,
@@ -82,15 +88,17 @@ export function fitIsotonic(
     }
   }
 
-  const points = pooled.map((block) => ({
-    score: block.score,
-    probability: clamp01(block.sum / block.weight),
-  }));
+  const points = pooled.flatMap(({ start, score, sum, weight }) => {
+    const probability = clamp01(sum / weight);
+    return start === score
+      ? [{ score, probability }]
+      : [{ score: start, probability }, { score, probability }];
+  });
   if (points.length > MAX_CALIBRATION_POINTS) {
-    const step = points.length / MAX_CALIBRATION_POINTS;
+    const step = (points.length - 1) / (MAX_CALIBRATION_POINTS - 1);
     return Array.from(
       { length: MAX_CALIBRATION_POINTS },
-      (_, index) => points[Math.floor(index * step)],
+      (_, index) => points[Math.round(index * step)],
     );
   }
   return points;

@@ -11,8 +11,8 @@ import {
   completeReaderJob,
   enqueueReaderAction,
   failReaderJob,
+  getReaderJob,
   MAX_ATTEMPTS,
-  processReaderJobs,
   recoverStaleReaderJobs,
 } from "../lib/reader/jobs.ts";
 
@@ -26,11 +26,22 @@ async function clear(): Promise<void> {
   });
 }
 
+const snapshot = {
+  cid: "rev",
+  url: "https://a.test/",
+  tags: ["toread"],
+  tag: "toread",
+  title: "A",
+  score: null,
+  modelVersion: null,
+  rankedAt: null,
+};
 const T0 = "2026-01-01T00:00:00.000Z";
 
 Deno.test("enqueue deduplicates active jobs", async () => {
   await clear();
   const input = {
+    snapshot,
     did: DID,
     rkey: "a",
     collection: COLLECTION,
@@ -42,10 +53,15 @@ Deno.test("enqueue deduplicates active jobs", async () => {
   assertEquals(running?.id, first);
   // Still active while running.
   assertEquals(await enqueueReaderAction(db, input, { now: T0 }), first);
-  const other = await enqueueReaderAction(db, { ...input, action: "less" }, {
-    now: T0,
-  });
-  assertEquals(other === first, false);
+  await assertRejects(() =>
+    enqueueReaderAction(db, { ...input, action: "less" }, { now: T0 })
+  );
+  await assertRejects(() =>
+    enqueueReaderAction(db, {
+      ...input,
+      snapshot: { ...snapshot, cid: "different" },
+    }, { now: T0 })
+  );
 });
 
 Deno.test("invalid jobs are rejected", async () => {
@@ -61,7 +77,7 @@ Deno.test("invalid jobs are rejected", async () => {
       () =>
         enqueueReaderAction(
           db,
-          input as Parameters<typeof enqueueReaderAction>[1],
+          { ...input, snapshot } as Parameters<typeof enqueueReaderAction>[1],
         ),
       TypeError,
     );
@@ -71,12 +87,14 @@ Deno.test("invalid jobs are rejected", async () => {
 Deno.test("jobs are claimed oldest first and only when available", async () => {
   await clear();
   const a = await enqueueReaderAction(db, {
+    snapshot,
     did: DID,
     rkey: "a",
     collection: COLLECTION,
     action: "read",
   }, { now: T0 });
   const b = await enqueueReaderAction(db, {
+    snapshot,
     did: DID,
     rkey: "b",
     collection: COLLECTION,
@@ -93,27 +111,36 @@ Deno.test("jobs are claimed oldest first and only when available", async () => {
 Deno.test("completed jobs are not claimed again", async () => {
   await clear();
   const id = await enqueueReaderAction(db, {
+    snapshot,
     did: DID,
     rkey: "a",
     collection: COLLECTION,
     action: "skip",
   }, { now: T0 });
-  await claimReaderJob(db, { now: T0 });
-  await completeReaderJob(db, id, { now: T0 });
+  const job = await claimReaderJob(db, { now: T0 });
+  assertEquals(job?.id, id);
+  await completeReaderJob(db, job!, {
+    version: 2,
+    success: true,
+    action: "skip",
+    bookmark: "deleted",
+    signalRecorded: true,
+  }, { now: T0 });
   assertEquals(await claimReaderJob(db, { now: T0 }), null);
 });
 
 Deno.test("failed jobs back off and eventually stay failed", async () => {
   await clear();
   const id = await enqueueReaderAction(db, {
+    snapshot,
     did: DID,
     rkey: "a",
     collection: COLLECTION,
     action: "less",
   }, { now: T0 });
-  await claimReaderJob(db, { now: T0 });
+  const initial = await claimReaderJob(db, { now: T0 });
   assertEquals(
-    await failReaderJob(db, id, "unavailable", { now: T0 }),
+    await failReaderJob(db, initial!, "unavailable", { now: T0 }),
     "pending",
   );
   // Not available yet.
@@ -126,7 +153,7 @@ Deno.test("failed jobs back off and eventually stay failed", async () => {
     const at = new Date(now).toISOString();
     const job = await claimReaderJob(db, { now: at });
     if (!job) continue;
-    status = await failReaderJob(db, job.id, "unavailable", { now: at });
+    status = await failReaderJob(db, job, "unavailable", { now: at });
   }
   assertEquals(status, "failed");
   const attempts = await db.execute({
@@ -139,6 +166,7 @@ Deno.test("failed jobs back off and eventually stay failed", async () => {
 Deno.test("stale running jobs are recovered", async () => {
   await clear();
   await enqueueReaderAction(db, {
+    snapshot,
     did: DID,
     rkey: "a",
     collection: COLLECTION,
@@ -151,45 +179,28 @@ Deno.test("stale running jobs are recovered", async () => {
   assertEquals(recovered?.attempts, 2);
 });
 
-Deno.test("processing drains the queue and isolates failures", async () => {
+Deno.test("late owner cannot fail or settle a reclaimed job", async () => {
   await clear();
-  await enqueueReaderAction(db, {
+  const id = await enqueueReaderAction(db, {
+    snapshot,
     did: DID,
+    collection: COLLECTION,
     rkey: "a",
-    collection: COLLECTION,
-    action: "read",
+    action: "skip",
   }, { now: T0 });
-  await enqueueReaderAction(db, {
-    did: DID,
-    rkey: "b",
-    collection: COLLECTION,
-    action: "read",
-  }, { now: T0 });
-  await enqueueReaderAction(db, {
-    did: DID,
-    rkey: "c",
-    collection: COLLECTION,
-    action: "read",
-  }, { now: T0 });
-  const seen: string[] = [];
-  const result = await processReaderJobs(db, {
-    now: () => T0,
-    limit: 5,
-    run: (job) => {
-      if (job.rkey === "b") {
-        return Promise.reject(
-          Object.assign(new Error("private"), { code: "unavailable" }),
-        );
-      }
-      seen.push(job.rkey);
-      return Promise.resolve();
-    },
-  });
-  assertEquals(seen, ["a", "c"]);
-  assertEquals(result, { done: 2, failed: 0 });
-  const pending = await db.execute({
-    sql: "SELECT status FROM reader_action_jobs WHERE did = ? ORDER BY rkey",
-    args: [DID],
-  });
-  assertEquals(pending.rows.map((row) => row[0]), ["done", "pending", "done"]);
+  const job = (await claimReaderJob(db, { now: T0 }))!;
+  const now = "2026-01-02T00:00:00.000Z";
+  await recoverStaleReaderJobs(db, { now });
+  const next = await claimReaderJob(db, { now });
+  await failReaderJob(db, job, "conflict", { now });
+  await assertRejects(() =>
+    completeReaderJob(db, job, {
+      version: 2,
+      action: "skip",
+      bookmark: "deleted",
+      success: true,
+      signalRecorded: true,
+    }, { now })
+  );
+  assertEquals(await getReaderJob(db, id), next);
 });

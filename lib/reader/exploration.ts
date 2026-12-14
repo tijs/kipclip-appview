@@ -15,7 +15,7 @@ export interface ScoredCandidate {
 export interface ExplorationOptions {
   /** Calibrated probability at or above which an item is saved. */
   cutoff: number;
-  /** Fraction of the candidate set to explore; 0 disables it. */
+  /** Target fraction of the final selections to explore; 0 disables it. */
   share?: number;
   /** How far below the cutoff still counts as borderline. */
   band?: number;
@@ -77,7 +77,7 @@ export function selectWithExploration(
     !borderline.some((entry) => entry.id === candidate.id)
   );
 
-  const wanted = Math.floor(fraction * unique.length);
+  const wanted = Math.round(saved.length * fraction / (1 - fraction));
   const pool = [...borderline];
   // Fisher-Yates with the injected random source.
   for (let i = pool.length - 1; i > 0; i--) {

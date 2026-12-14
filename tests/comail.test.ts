@@ -7,11 +7,10 @@ import {
   comailConnectionFrom,
   comailReaderEnabledFor,
   comailReaderOn,
-  comailScopes,
   comailSpaceType,
   comailStatus,
 } from "../lib/comail.ts";
-import { BASE_OAUTH_SCOPES, oauthScopes } from "../lib/oauth-scopes.ts";
+
 import { spaceReadScope } from "../lib/space-scope.ts";
 
 const DID = "did:plc:abcdefghijklmnopqrstuvwx";
@@ -51,16 +50,6 @@ Deno.test("space read scope validates its parts", () => {
   assertThrows(() => spaceReadScope(SPACE_TYPE, "not a did"), TypeError);
 });
 
-Deno.test("oauth scopes only include the space scope when configured", () => {
-  assertEquals(oauthScopes(), BASE_OAUTH_SCOPES);
-  assertEquals(oauthScopes(null), BASE_OAUTH_SCOPES);
-  const withSpace = oauthScopes(SPACE_TYPE);
-  assertEquals(
-    withSpace,
-    `${BASE_OAUTH_SCOPES} space:${SPACE_TYPE}?authority=*&action=read`,
-  );
-});
-
 Deno.test("space type comes from the environment and must be a valid NSID", () => {
   withEnv(
     { COMAIL_SPACE_TYPE: null },
@@ -92,18 +81,6 @@ Deno.test("the reader is allowlisted per DID and requires a space type", () => {
   withEnv({ COMAIL_SPACE_TYPE: SPACE_TYPE, COMAIL_READER_DIDS: null }, () => {
     assertEquals(comailReaderEnabledFor(DID), false);
     assertEquals(comailStatus(DID), { configured: true, enabled: false });
-  });
-});
-
-Deno.test("configured scopes include the space read scope", () => {
-  withEnv({ COMAIL_SPACE_TYPE: SPACE_TYPE }, () => {
-    assertEquals(
-      comailScopes(),
-      `${BASE_OAUTH_SCOPES} space:${SPACE_TYPE}?authority=*&action=read`,
-    );
-  });
-  withEnv({ COMAIL_SPACE_TYPE: null }, () => {
-    assertEquals(comailScopes(), BASE_OAUTH_SCOPES);
   });
 });
 

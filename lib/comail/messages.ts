@@ -51,7 +51,7 @@ export interface MailReader {
     options: { repo: string; limit?: number; signal?: AbortSignal },
   ): AsyncGenerator<MessageItem>;
   getBlob(
-    options: { repo: string; cid: string },
+    options: { repo: string; cid: string; signal?: AbortSignal },
   ): Promise<{ body: Uint8Array }>;
 }
 
@@ -73,6 +73,7 @@ export interface ParsedMail {
   text: string;
   html: string;
   attachments: number;
+  newsletter: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -130,13 +131,28 @@ export async function fetchRawMessage(
   reader: MailReader,
   repo: string,
   meta: MessageMeta,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
   if (meta.size > MAX_RAW_BYTES) {
     throw new MailError("oversized", "message exceeded the size limit");
   }
   let result: { body: Uint8Array };
   try {
-    result = await reader.getBlob({ repo, cid: meta.cid });
+    signal?.throwIfAborted();
+    let rejectAbort: (reason: unknown) => void;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAbort = reject;
+    });
+    const abort = () => rejectAbort(signal?.reason);
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      result = await Promise.race([
+        reader.getBlob({ repo, cid: meta.cid, signal }),
+        aborted,
+      ]);
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
   } catch (error) {
     const name = error instanceof Error ? error.name : "";
     if (name === "TimeoutError") {
@@ -191,6 +207,9 @@ export async function parseMail(
     messageId: bounded(parsed.messageId, 998) || null,
     text,
     html,
+    newsletter: parsed.headers.some((h) =>
+      ["list-id", "list-unsubscribe"].includes(h.key.toLowerCase())
+    ),
     attachments: Array.isArray(parsed.attachments)
       ? parsed.attachments.length
       : 0,
@@ -258,10 +277,15 @@ export async function readMailbox(
         break;
       }
       try {
-        const raw = await fetchRawMessage(reader, repo, meta);
+        const raw = await fetchRawMessage(reader, repo, meta, combined);
+        if (bytes + raw.length > budget) {
+          truncated = true;
+          break;
+        }
         bytes += raw.length;
         messages.push(await parseMail(raw, meta.rkey));
       } catch (error) {
+        combined.throwIfAborted();
         if (error instanceof MailError) failed++;
         else throw error;
       }

@@ -39,7 +39,7 @@ if (!rows.length) {
 }
 
 const { results, summary } = evaluateRanker(rows, centroidScorer, { k });
-if (arg("json")) {
+if (Deno.args.includes("--json")) {
   console.log(
     JSON.stringify({ rows: rows.length, rejected, summary, results }, null, 2),
   );

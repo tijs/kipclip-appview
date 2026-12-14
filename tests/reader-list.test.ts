@@ -7,6 +7,7 @@ import type { StoredRanking } from "../lib/reader/rankings.ts";
 
 function bookmark(id: string, createdAt: string, tags = ["toread"]) {
   return {
+    cid: id,
     uri: `at://did:plc:list/${id}`,
     subject: `https://${id}.test/article`,
     createdAt,

@@ -4,6 +4,23 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-14
+
+### Changed
+
+- Ordinary sign-in no longer asks for mailbox access. Pilot accounts can connect
+  Comail from Settings → Test Lab, see Connected after verification and
+  disconnect without signing out of Kipclip.
+- Private ranking is opt-in. Choose newsletters by sender or rank only existing
+  reading-list bookmarks. Private suggestions accept feedback without publishing
+  bookmarks. Automatic public saves remain off.
+- Reader actions respect custom tags and concurrent edits. Swipe dismissal has a
+  six-second Undo window before deletion. Pending changes are retried and
+  verified. Reader cards and details support keyboard navigation.
+- Ranking now uses your feedback and breaks ties by model score. Learning data
+  export includes all signals. Erasing it stops ranking and preserves the reader
+  UI switch and Comail connection.
+
 ## [0.29.1] - 2026-12-13
 
 ### Changed

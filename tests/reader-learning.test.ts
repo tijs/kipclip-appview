@@ -76,7 +76,8 @@ Deno.test("learning data exports every reader table and deletes together", async
 
   assertEquals(await deleteAllLearningData(db, DID), 4);
   const after = await exportLearningData(db, DID);
-  assertEquals(after.preferences, null);
+  assertEquals(after.preferences?.summary, "");
+  assertEquals(after.preferences?.spaceType, "email.atmos.mailbox");
   assertEquals(after.signals, []);
   assertEquals(after.rankings, []);
   assertEquals(after.gateDecisions, []);

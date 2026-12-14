@@ -10,7 +10,6 @@
 import type { DbExecutor } from "../db.ts";
 import { type IsotonicPoint, predictCalibrated } from "./calibration.ts";
 import { decideGate } from "./gate.ts";
-import { latestLabels } from "./store.ts";
 
 export const READER_GATE_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS reader_gate_decisions (
@@ -130,7 +129,7 @@ async function recordDecision(
         decision = excluded.decision,
         status = excluded.status,
         last_error = excluded.last_error,
-        updated_at = excluded.updated_at`,
+        updated_at = excluded.updated_at WHERE excluded.shadow=0 AND reader_gate_decisions.status!='done'`,
     args: [
       did,
       candidate.url,
@@ -273,21 +272,29 @@ export interface GatePrecision {
 export async function gatePrecision(
   db: DbExecutor,
   did: string,
-  { target = 0.8 }: { target?: number } = {},
+  { target = 0.8, modelId, now = Date.now() }: {
+    target?: number;
+    modelId: string;
+    now?: number;
+  },
 ): Promise<GatePrecision> {
   requireDid(did);
   const result = await db.execute({
-    sql: `SELECT article_url FROM reader_gate_decisions
-      WHERE did = ? AND shadow = 1 AND status = 'done'
-      ORDER BY id DESC`,
-    args: [did],
+    sql: `SELECT d.created_at, (SELECT label FROM reader_signals s
+      WHERE s.did=d.did AND s.article_url=d.article_url AND s.model_version=d.model_id
+      AND s.label IN ('positive','negative') AND julianday(s.created_at)>julianday(d.created_at)
+      AND julianday(s.created_at)<=julianday(?) ORDER BY s.created_at DESC,s.id DESC LIMIT 1)
+      FROM reader_gate_decisions d WHERE d.did=? AND d.model_id=? AND shadow=1 AND status='done'
+      AND decision='saved' AND julianday(d.created_at)<=julianday(?) ORDER BY d.created_at ASC`,
+    args: [
+      new Date(now).toISOString(),
+      did,
+      modelId,
+      new Date(now).toISOString(),
+    ],
   });
-  const labels = await latestLabels(db, did);
-  let positive = 0;
-  let negative = 0;
-  let unknown = 0;
-  for (const row of result.rows) {
-    const label = labels.get(String(row[0]));
+  let positive = 0, negative = 0, unknown = 0;
+  for (const [, label] of result.rows) {
     if (label === "positive") positive++;
     else if (label === "negative") negative++;
     else unknown++;
@@ -300,7 +307,11 @@ export async function gatePrecision(
     negative,
     unknown,
     precision,
-    targetMet: precision === null ? null : precision >= target,
+    targetMet: precision === null
+      ? null
+      : precision >= target && decided >= 20 &&
+        decided >= result.rows.length * 0.5 &&
+        now - Date.parse(String(result.rows[0][0])) >= 7 * 86400000,
   };
 }
 

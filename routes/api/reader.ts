@@ -7,17 +7,12 @@
  */
 import type { App } from "../../lib/http-app.ts";
 import {
-  BOOKMARK_COLLECTION,
   createAuthErrorResponse,
   getSessionFromRequest,
   setSessionCookie,
 } from "../../lib/route-utils.ts";
 import { comailReaderEnabledFor } from "../../lib/comail.ts";
 import { db } from "../../lib/db.ts";
-import {
-  deleteBookmark as deleteMirrorBookmark,
-  upsertBookmarkRecord,
-} from "../../mirror/upserts.ts";
 import { ReaderActionError } from "../../lib/reader/actions.ts";
 import {
   READER_API_VERSION,
@@ -37,14 +32,10 @@ import {
   listAllBookmarks,
 } from "../../mirror/queries.ts";
 import {
-  performReaderAction,
-  type ReaderActionResult,
-} from "../../lib/reader/service.ts";
-import {
-  enqueueReaderAction,
-  getReaderJob,
-  processReaderJobs,
-} from "../../lib/reader/jobs.ts";
+  dispatchReaderJob,
+  readerJobResponse,
+  submitReaderAction,
+} from "../../lib/reader/dispatcher.ts";
 
 export function registerReaderRoutes(app: App<any>): App<any> {
   app = app.get("/api/reader", async (ctx) => {
@@ -53,10 +44,13 @@ export function registerReaderRoutes(app: App<any>): App<any> {
         ctx.req,
       );
       if (!session) return createAuthErrorResponse(error);
+      if (!comailReaderEnabledFor(session.did)) {
+        return Response.json(readerError("Not found"), { status: 404 });
+      }
       const url = new URL(ctx.req.url);
       const sort = url.searchParams.get("sort") === "new" ? "new" : "rank";
       const offset = parseReaderCursor(url.searchParams.get("cursor"));
-      const limit = Number(url.searchParams.get("limit") ?? "");
+      const limit = Number(url.searchParams.get("limit") || NaN);
       const [bookmarks, rankings, labels, preferences] = await Promise.all([
         listAllBookmarks(session.did),
         listLatestRankings(db, session.did),
@@ -146,85 +140,24 @@ export function registerReaderRoutes(app: App<any>): App<any> {
           { status: 400 },
         );
       }
-      const { rkey, action } = request;
-      const apply = (jobRkey: string, jobAction: typeof action) =>
-        performReaderAction({
-          db,
-          session,
-          did: session.did,
-          collection: BOOKMARK_COLLECTION,
-          syncMirror: async (change) => {
-            const uri = `at://${session.did}/${BOOKMARK_COLLECTION}/${jobRkey}`;
-            if (change.deleted === true) {
-              await deleteMirrorBookmark(uri, session.did);
-              return;
-            }
-            await upsertBookmarkRecord(session.did, {
-              uri,
-              cid: change.cid,
-              value: change.value,
-            });
-          },
-        }, { rkey: jobRkey, action: jobAction });
-
-      if (action === "open") {
-        const result = await apply(rkey, action);
-        return setSessionCookie(
-          Response.json({
-            version: READER_API_VERSION,
-            success: true,
-            ...result,
-          }),
-          setCookieHeader,
-        );
+      const submitted = await submitReaderAction(session.did, request);
+      if (typeof submitted !== "number") {
+        return setSessionCookie(Response.json(submitted), setCookieHeader);
       }
-
-      const jobId = await enqueueReaderAction(db, {
+      await dispatchReaderJob({
         did: session.did,
-        rkey,
-        collection: BOOKMARK_COLLECTION,
-        action,
+        id: submitted,
+        sessionFor: () => Promise.resolve(session),
       });
-      const results = new Map<number, ReaderActionResult>();
-      await processReaderJobs(db, {
-        did: session.did,
-        limit: 5,
-        run: async (job) => {
-          results.set(
-            job.id,
-            await apply(job.rkey, job.action as typeof action),
-          );
-        },
-      });
-      const job = await getReaderJob(db, jobId);
-      const result = results.get(jobId);
-      if (result) {
-        return setSessionCookie(
-          Response.json({
-            version: READER_API_VERSION,
-            success: true,
-            ...result,
-          }),
-          setCookieHeader,
-        );
-      }
-      if (job?.status === "pending" || job?.status === "running") {
-        return setSessionCookie(
-          Response.json({
-            version: READER_API_VERSION,
-            success: true,
-            action,
-            queued: true,
-          }),
-          setCookieHeader,
-        );
-      }
-      return Response.json(readerError("Reader action failed"), {
-        status: 502,
-      });
+      return setSessionCookie(
+        await readerJobResponse(session.did, submitted),
+        setCookieHeader,
+      );
     } catch (error) {
       if (error instanceof ReaderActionError) {
-        const status = error.code === "unauthorized"
+        const status = error.code === "conflict"
+          ? 409
+          : error.code === "unauthorized"
           ? 403
           : error.code === "invalid"
           ? 400
@@ -238,6 +171,19 @@ export function registerReaderRoutes(app: App<any>): App<any> {
         status: 500,
       });
     }
+  });
+  app = app.get("/api/reader/jobs/:id", async (ctx) => {
+    const { session, setCookieHeader, error } = await getSessionFromRequest(
+      ctx.req,
+    );
+    if (!session) return createAuthErrorResponse(error);
+    if (!comailReaderEnabledFor(session.did)) {
+      return Response.json(readerError("Not found"), { status: 404 });
+    }
+    return setSessionCookie(
+      await readerJobResponse(session.did, Number(ctx.params.id)),
+      setCookieHeader,
+    );
   });
   return app;
 }

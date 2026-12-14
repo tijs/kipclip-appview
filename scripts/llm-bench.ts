@@ -1,3 +1,5 @@
+import { embed } from "../lib/reader/embed.ts";
+import { createLlamaScorer } from "../lib/reader/llm.ts";
 /**
  * LLM benchmark for the news reader ranker.
  *
@@ -12,6 +14,7 @@
  * committed.
  */
 import {
+  centroidScorer,
   isPositive,
   measures,
   parseJsonlRows,
@@ -21,8 +24,6 @@ import {
   AnchorIndex,
   buildExampleBank,
   buildRankPrompt,
-  type Embedder,
-  parseRankResponse,
 } from "../lib/reader/ranking.ts";
 
 function arg(name: string): string | undefined {
@@ -31,11 +32,11 @@ function arg(name: string): string | undefined {
 }
 
 const rowsPath = arg("rows");
-const server = arg("server") ?? "http://127.0.0.1:8091";
-const model = arg("model") ?? server;
+const server = arg("server") ?? "http://127.0.0.1:8093";
+const model = arg("model") ?? "qwen3-1.7b";
 const k = Number(arg("k") ?? 10);
 const maxSplits = Number(arg("max-splits") ?? 2);
-const maxTest = Number(arg("max-test") ?? 6);
+const maxTest = Number(arg("max-test") ?? 30);
 if (!rowsPath) {
   console.error(
     "usage: llm-bench --rows <rows.jsonl> [--server URL] [--model name]",
@@ -43,45 +44,7 @@ if (!rowsPath) {
   Deno.exit(2);
 }
 
-/** Deterministic hashed bag-of-words embedding (no model download). */
-const embed: Embedder = (text) => {
-  const vector = new Array<number>(256).fill(0);
-  for (const token of text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []) {
-    let hash = 0x811c9dc5;
-    for (let i = 0; i < token.length; i++) {
-      hash ^= token.charCodeAt(i);
-      hash = Math.imul(hash, 0x01000193) >>> 0;
-    }
-    vector[hash % vector.length] += 1;
-  }
-  return vector;
-};
-
-async function score(prompt: string): Promise<number> {
-  const response = await fetch(`${server}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      messages: [{ role: "user", content: prompt }],
-      temperature: 0,
-      max_tokens: 256,
-      chat_template_kwargs: { enable_thinking: false },
-    }),
-  });
-  if (!response.ok) throw new Error(`server ${response.status}`);
-  const body = await response.json();
-  const content = String(body?.choices?.[0]?.message?.content ?? "");
-  try {
-    return parseRankResponse(content).score;
-  } catch (error) {
-    console.error("invalid output", {
-      length: content.length,
-      head: content.slice(0, 120),
-    });
-    throw error;
-  }
-}
-
+const scorer = createLlamaScorer({ server, model });
 const { rows, rejected } = parseJsonlRows(await Deno.readTextFile(rowsPath));
 const splits = timeSplits(rows).slice(-maxSplits);
 console.log(
@@ -92,21 +55,31 @@ let failures = 0;
 const p10: number[] = [];
 const aps: number[] = [];
 for (const split of splits) {
-  const index = new AnchorIndex(buildExampleBank(split.train), embed);
+  const training = split.train.map((r) => ({ ...r, text: r.title }));
+  const index = new AnchorIndex(buildExampleBank(training), embed);
+  const baseline = centroidScorer(training);
+  const reference: number[] = [];
   const labels: boolean[] = [];
   const scores: number[] = [];
   for (const row of split.test.slice(0, maxTest)) {
+    const item = {
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      source: new URL(row.url).hostname,
+      excerpt: row.title,
+    };
     const prompt = buildRankPrompt({
       summary: "",
-      anchors: index.retrieve(row, { positive: 3, negative: 3 }),
-      item: row,
+      anchors: index.retrieve(item),
+      item,
     });
     try {
-      scores.push(await score(prompt));
+      scores.push((await scorer.score(prompt)).score);
+      reference.push(baseline({ ...item, at: row.at, text: row.title }));
       labels.push(isPositive(row.label));
-    } catch (error) {
+    } catch {
       failures++;
-      console.error(`skip ${row.id}: ${(error as Error).message}`);
     }
   }
   const result = measures(labels, scores, k);
@@ -119,6 +92,7 @@ for (const split of splits) {
     day: split.day,
     train: split.train.length,
     scored: scores.length,
+    baseline: measures(labels, reference, k),
     ...result,
   }));
 }
@@ -132,3 +106,5 @@ console.log(JSON.stringify({
   meanP10: mean(p10),
   meanAP: mean(aps),
 }));
+
+if (failures || !splits.length) Deno.exitCode = 1;

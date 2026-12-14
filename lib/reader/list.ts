@@ -1,7 +1,7 @@
 /**
  * Ordering for the reader list.
  *
- * Kipclip remains the source of truth: the list is the user's `toread`
+ * Kipclip remains the source of truth: the list is the user's reading-list
  * bookmarks, joined by normalized URL to cached rankings and the latest
  * learning signal. Ranked items come first by calibrated probability; items
  * without a ranking keep their newest-first order.
@@ -16,6 +16,7 @@ export const MAX_READER_LIMIT = 500;
 
 export interface ListBookmark {
   uri: string;
+  cid: string;
   subject: string;
   createdAt: string;
   tags?: string[];
@@ -79,10 +80,12 @@ export function buildReaderList({
       const id = rkeyOf(bookmark.uri);
       return {
         id,
+        cid: bookmark.cid,
         url: bookmark.subject,
         title: bookmark.title || ranking?.title || sourceOf(bookmark.subject),
         source: sourceOf(bookmark.subject),
         createdAt: bookmark.createdAt,
+        rankedAt: ranking?.updatedAt ?? null,
         score: ranking?.rawScore ?? null,
         calibrated: ranking?.calibrated ?? null,
         label: labels.get(url) ?? null,
@@ -93,11 +96,15 @@ export function buildReaderList({
         return b.createdAt.localeCompare(a.createdAt) ||
           a.id.localeCompare(b.id);
       }
-      const aRank = a.calibrated ?? a.score;
-      const bRank = b.calibrated ?? b.score;
+      const aRank = a.calibrated ?? (a.score === null ? null : a.score / 100);
+      const bRank = b.calibrated ?? (b.score === null ? null : b.score / 100);
       if (aRank !== null && bRank !== null && aRank !== bRank) {
         return bRank - aRank;
       }
+      if (
+        aRank === bRank && a.score !== null && b.score !== null &&
+        a.score !== b.score
+      ) return b.score - a.score;
       if (aRank !== null && bRank === null) return -1;
       if (aRank === null && bRank !== null) return 1;
       return b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id);

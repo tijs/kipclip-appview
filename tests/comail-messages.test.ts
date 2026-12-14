@@ -187,7 +187,7 @@ Deno.test("mailbox read respects the byte budget and the message limit", async (
   const budget = new FakeReader([item("a"), item("b")], blobs);
   const result = await readMailbox(budget, REPO, {
     limit: 5,
-    maxTotalBytes: 15,
+    maxTotalBytes: rawMail().length + 1,
   });
   assertEquals(result.messages.length, 1);
   assertEquals(result.truncated, true);
@@ -206,4 +206,17 @@ Deno.test("mailbox read maps a timeout to a bounded error", async () => {
   const error = await assertRejects(() => readMailbox(reader, REPO), MailError);
   assertEquals(error.code, "unavailable");
   assertEquals(error.message.includes("private"), false);
+});
+
+Deno.test("stalled blob obeys deadline and understated sizes cannot exceed the batch budget", async () => {
+  const reader = new FakeReader([item()], new Map([[CID, rawMail()]]));
+  assertEquals(
+    (await readMailbox(reader, REPO, { maxTotalBytes: 15 })).messages.length,
+    0,
+  );
+  reader.getBlob = () => new Promise(() => {});
+  await assertRejects(
+    () => readMailbox(reader, REPO, { timeoutMs: 10 }),
+    MailError,
+  );
 });

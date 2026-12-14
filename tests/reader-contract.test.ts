@@ -10,18 +10,27 @@ import {
 } from "../shared/reader-contract.ts";
 
 Deno.test("the contract is versioned", () => {
-  assertEquals(READER_API_VERSION, 1);
+  assertEquals(READER_API_VERSION, 2);
   assertEquals(READER_ACTION_NAMES, ["open", "read", "skip", "less"]);
 });
 
 Deno.test("valid action requests are accepted", () => {
-  assertEquals(validateReaderActionRequest({ rkey: "3kabc", action: "read" }), {
-    rkey: "3kabc",
-    action: "read",
-  });
   assertEquals(
-    validateReaderActionRequest({ rkey: "a.b_c-d:e", action: "less" }),
+    validateReaderActionRequest({ cid: "cid1", rkey: "3kabc", action: "read" }),
     {
+      cid: "cid1",
+      rkey: "3kabc",
+      action: "read",
+    },
+  );
+  assertEquals(
+    validateReaderActionRequest({
+      cid: "cid2",
+      rkey: "a.b_c-d:e",
+      action: "less",
+    }),
+    {
+      cid: "cid2",
       rkey: "a.b_c-d:e",
       action: "less",
     },
@@ -32,6 +41,8 @@ Deno.test("invalid action requests are rejected", () => {
   for (
     const bad of [
       null,
+      { rkey: "a", action: "read" },
+      { rkey: "a", action: "read", cid: "abc", rankedAt: "oops" },
       "string",
       {},
       { rkey: "3kabc" },
@@ -48,11 +59,11 @@ Deno.test("invalid action requests are rejected", () => {
 
 Deno.test("error bodies carry the version", () => {
   assertEquals(readerError("Not found"), {
-    version: 1,
+    version: 2,
     error: "Not found",
   });
   assertEquals(readerError("Bad", "invalid_request"), {
-    version: 1,
+    version: 2,
     error: "Bad",
     code: "invalid_request",
   });

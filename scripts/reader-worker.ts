@@ -1,238 +1,322 @@
-/**
- * Rank new newsletter candidates and run the auto-save gate.
- *
- *   deno run -A --env-file=.env scripts/reader-worker.ts \
- *     --did did:plc:... --server http://127.0.0.1:8093 --mode shadow
- *
- * Shadow mode only logs would-save decisions and prints precision. Live mode
- * additionally writes through the verified bookmark save path. Nothing is
- * deployed; this is an operator script.
- */
+/** One scheduled, consent-bound ranking batch. Defaults to private shadow mode. */
 import "../runtime/deno/install.ts";
 import { getOAuth, initOAuth } from "../lib/oauth-config.ts";
-import { comailSpaceType } from "../lib/comail.ts";
+import { comailReaderEnabledFor, comailSpaceType } from "../lib/comail.ts";
+import { mailSession } from "../lib/comail/auth.ts";
+import { mailbox } from "../lib/comail/schema.ts";
 import { buildSpaceUri, openSpaceReader } from "../lib/space-reader.ts";
-import { type MailReader, readMailbox } from "../lib/comail/messages.ts";
-import { extractCandidates } from "../lib/comail/candidates.ts";
-import { db } from "../lib/db.ts";
-import { createLlamaScorer } from "../lib/reader/llm.ts";
-import { type Embedder } from "../lib/reader/ranking.ts";
 import {
+  type MailReader,
+  MESSAGE_COLLECTION,
+  readMailbox,
+} from "../lib/comail/messages.ts";
+import { extractCandidates } from "../lib/comail/candidates.ts";
+import { db, type DbExecutor } from "../lib/db.ts";
+import { createLlamaScorer } from "../lib/reader/llm.ts";
+import { embed } from "../lib/reader/embed.ts";
+import {
+  type RankingCandidate,
   rankReaderCandidates,
-  signalsToExampleRows,
 } from "../lib/reader/worker.ts";
 import { applyAutoSaveGate, gatePrecision } from "../lib/reader/autosave.ts";
 import {
   fitIsotonic,
   MIN_CALIBRATION_SAMPLES,
 } from "../lib/reader/calibration.ts";
-import { latestLabels, listSignals } from "../lib/reader/store.ts";
-import { type ReaderSession, saveBookmark } from "../lib/reader/actions.ts";
+import {
+  getReaderPreferences,
+  latestLabels,
+  listSignals,
+} from "../lib/reader/store.ts";
+import { listLatestRankings, saveRanking } from "../lib/reader/rankings.ts";
+import {
+  claimPilot,
+  pilot,
+  requireLease,
+  verifiedArticle,
+} from "../lib/reader/pilot.ts";
+import { publishArticle } from "../lib/reader/publication.ts";
 import { BOOKMARK_COLLECTION } from "../lib/route-utils.ts";
-import { listAllBookmarks } from "../mirror/queries.ts";
-import { upsertBookmark } from "../mirror/upserts.ts";
+import { getMirrorPreferences, listAllBookmarks } from "../mirror/queries.ts";
 import { normalizeUrlForMatching } from "../shared/url-utils.ts";
 
-function arg(name: string): string | undefined {
-  const index = Deno.args.indexOf(`--${name}`);
-  return index >= 0 ? Deno.args[index + 1] : undefined;
-}
-
-function flag(name: string): boolean {
-  return Deno.args.includes(`--${name}`);
-}
-
-const did = arg("did") ?? Deno.env.get("COMAIL_READER_DID") ?? "";
-const server = arg("server") ?? "http://127.0.0.1:8093";
-const model = arg("model") ?? "qwen3-1.7b";
-const mode = arg("mode") === "live" ? "live" : "shadow";
-const cutoff = Number(
-  arg("cutoff") ?? Deno.env.get("READER_GATE_CUTOFF") ?? 0.8,
+const server = "http://127.0.0.1:8093";
+const modelId = "qwen3-1.7b";
+const live = !Deno.args.includes("--shadow") && Deno.args.includes("--live") &&
+  Deno.env.get("READER_PUBLIC_SAVES") === "enabled";
+const approved = new Set(
+  (Deno.env.get("READER_VERIFIED_ARTICLES") ?? "").split(/\s+/),
 );
-const share = Number(arg("share") ?? Deno.env.get("READER_GATE_SHARE") ?? 0.1);
-const band = Number(arg("band") ?? 0.15);
-const limit = Math.max(1, Math.min(Number(arg("limit") ?? 20), 100));
-const base = Deno.env.get("BASE_URL");
-const spaceType = comailSpaceType();
-if (!did) throw new Error("--did is required");
-if (!base) throw new Error("BASE_URL is required");
-if (!spaceType) throw new Error("COMAIL_SPACE_TYPE is required");
-
-// The Comail Lexicon schemas are generated artifacts, kept out of the
-// repository. An operator supplies them next to this script (see
-// scripts/space-probe.ts); a clean checkout fails here with a clear message.
-const schemaModule =
-  new URL("./comail-lexicons/generated/email.ts", import.meta.url).href;
-let atmos: any;
-try {
-  atmos = (await import(schemaModule)).atmos;
-} catch {
-  throw new Error(
-    "Comail Lexicon schemas are missing; generate scripts/comail-lexicons first",
+async function run(did: string, token: string) {
+  const deadline = AbortSignal.timeout(21 * 60_000);
+  const config = await pilot(db, did);
+  if (!config) return;
+  const check = async (tx: DbExecutor = db) => {
+    if (!comailReaderEnabledFor(did)) throw new Error("Reader disabled");
+    await requireLease(tx, did, token);
+  };
+  // Every batch write is fenced against stop, disconnect, erasure and stale workers.
+  const fenced: DbExecutor = {
+    execute: (q) =>
+      db.transaction(async (tx) => {
+        await check(tx);
+        return tx.execute(q);
+      }),
+    batch: (q) =>
+      db.transaction(async (tx) => {
+        await check(tx);
+        await tx.batch(q);
+      }),
+  };
+  await check();
+  const health = await fetch(server + "/health", {
+    signal: AbortSignal.timeout(60000),
+  });
+  await health.body?.cancel();
+  if (!health.ok) throw new Error("Reader inference unavailable");
+  const tag = (await getMirrorPreferences(did))?.readingListTag || "toread";
+  const bookmarks = await listAllBookmarks(did);
+  const existing = new Set(
+    bookmarks.map((b) => normalizeUrlForMatching(b.subject)),
   );
-}
-
-const parsedSpace = arg("space")
-  ? (() => {
-    const parts = arg("space")!.slice("at:space/".length).split("/");
-    return parts.length === 3
-      ? { authority: parts[0], spaceType: parts[1], skey: parts[2] }
-      : null;
-  })()
-  : null;
-const spaceUri = parsedSpace
-  ? buildSpaceUri(
-    parsedSpace.authority,
-    parsedSpace.spaceType,
-    parsedSpace.skey,
-  )
-  : buildSpaceUri(
-    Deno.env.get("COMAIL_SPACE_AUTHORITY") ?? did,
-    spaceType,
-    Deno.env.get("COMAIL_SPACE_SKEY") ?? "primary",
+  const labels = await latestLabels(db, did);
+  const candidates = new Map<string, RankingCandidate>();
+  const prior = await listLatestRankings(db, did);
+  const fresh = bookmarks.filter((b) =>
+    b.tags?.some((t) => t.toLowerCase() === tag.toLowerCase())
+  ).map((b) => ({ ...b, url: normalizeUrlForMatching(b.subject) })).filter(
+    (b) => b.url,
   );
-
-initOAuth(new URL(base));
-const session = await getOAuth().sessions.getOAuthSession(did);
-const reader = openSpaceReader(
-  atmos.mailbox,
-  spaceUri as Parameters<typeof openSpaceReader>[1],
-  session,
-);
-const mailbox = await readMailbox(reader as unknown as MailReader, did, {
-  limit,
-});
-
-const candidates = new Map<
-  string,
-  { id: string; url: string; title: string; excerpt: string; source: string }
->();
-for (const mail of mailbox.messages) {
-  for (const candidate of extractCandidates(mail)) {
-    if (candidates.has(candidate.url)) continue;
-    const host = (() => {
-      try {
-        return new URL(candidate.url).hostname.replace(/^www\./, "");
-      } catch {
-        return "";
-      }
-    })();
-    candidates.set(candidate.url, {
-      id: candidate.url,
-      url: candidate.url,
-      title: candidate.title || mail.subject,
-      excerpt: [mail.subject, candidate.title].filter(Boolean).join(" — ")
-        .slice(0, 2_000),
-      source: host,
+  const offset = config.bookmarkOffset < fresh.length
+    ? config.bookmarkOffset
+    : 0;
+  const nextOffset = offset + 12 >= fresh.length ? 0 : offset + 12;
+  for (const b of fresh.slice(offset, offset + 12)) {
+    const url = b.url!;
+    candidates.set(url, {
+      id: url,
+      url,
+      title: b.title || new URL(url).hostname,
+      excerpt: b.description || b.title || "",
+      source: new URL(url).hostname,
     });
   }
-}
-
-const signals = await listSignals(db, did);
-const samples = signals
-  .filter((signal) =>
-    typeof signal.score === "number" &&
-    (signal.label === "positive" || signal.label === "negative")
-  )
-  .map((signal) => ({
-    score: signal.score as number,
-    outcome: signal.label === "positive" ? 1 : 0,
-  }));
-const calibration = fitIsotonic(samples);
-if (
-  mode === "live" && samples.length < MIN_CALIBRATION_SAMPLES && !flag("force")
-) {
-  throw new Error(
-    `live mode needs ${MIN_CALIBRATION_SAMPLES} scored labels (have ${samples.length}); use --mode shadow or --force`,
-  );
-}
-
-const embed: Embedder = (text) => {
-  const vector = new Array<number>(256).fill(0);
-  for (const token of text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []) {
-    let hash = 0x811c9dc5;
-    for (let i = 0; i < token.length; i++) {
-      hash ^= token.charCodeAt(i);
-      hash = Math.imul(hash, 0x01000193) >>> 0;
+  const processed: string[] = [];
+  let cursor = config.cursor;
+  let mails = 0;
+  const fromMail = new Set<string>();
+  if (config.senders.length) {
+    const prefs = await getReaderPreferences(db, did);
+    if (
+      prefs?.spaceType !== comailSpaceType() || prefs?.spaceAuthority !== did ||
+      !prefs?.spaceSkey || prefs.spaceType !== "email.atmos.mailbox"
+    ) throw new Error("Check Comail connection");
+    const session = await mailSession(did);
+    if (!session) throw new Error("Reconnect Comail");
+    const uri = buildSpaceUri(did, prefs.spaceType, prefs.spaceSkey);
+    const reader = openSpaceReader(
+      mailbox,
+      uri as Parameters<typeof openSpaceReader>[1],
+      session,
+    );
+    // One page never exceeds the 40 MiB batch budget (four 10 MiB blobs).
+    await check();
+    const page = await reader.list(MESSAGE_COLLECTION, {
+      body: undefined,
+      repo: did as `did:${string}:${string}`,
+      cursor: cursor ?? undefined,
+      limit: 4,
+      signal: AbortSignal.timeout(30000),
+    });
+    const source: MailReader = {
+      async *listAll() {
+        for (const item of page.records) {
+          await check();
+          if (!item.rkey) continue;
+          if (
+            (await db.execute({
+              sql:
+                "SELECT 1 FROM reader_processed WHERE did=? AND generation=? AND message_key=?",
+              args: [did, config.generation, item.rkey],
+            })).rows.length
+          ) continue;
+          processed.push(item.rkey);
+          yield item;
+        }
+      },
+      getBlob: (opts) => (reader as unknown as MailReader).getBlob(opts),
+    };
+    const result = await readMailbox(source, did, { limit: 4 });
+    if (result.truncated || result.failed) {
+      throw new Error("Incomplete mailbox page");
     }
-    vector[hash % vector.length] += 1;
+    cursor = page.cursor && page.cursor !== cursor ? page.cursor : null;
+    mails = result.messages.length;
+    for (const mail of result.messages) {
+      if (
+        !mail.newsletter ||
+        !config.senders.includes(mail.from?.address.toLowerCase() ?? "")
+      ) {
+        continue;
+      }
+      for (const { url, title } of extractCandidates(mail)) {
+        if (existing.has(url) || labels.has(url) || fromMail.has(url)) continue;
+        fromMail.add(url);
+        candidates.set(url, {
+          id: url,
+          url,
+          title: title || mail.subject || new URL(url).hostname,
+          excerpt: [mail.subject, title].join(" — "),
+          source: new URL(url).hostname,
+        });
+      }
+    }
   }
-  return vector;
-};
-
-const ranked = await rankReaderCandidates(db, did, [...candidates.values()], {
-  scorer: createLlamaScorer({ server, model }),
-  embedder: embed,
-  calibration,
-});
-const scored = ranked.filter((entry) => entry.rawScore !== null);
-console.log(JSON.stringify({
-  mode,
-  mails: mailbox.messages.length,
-  candidates: candidates.size,
-  scored: scored.length,
-  invalid: ranked.filter((entry) => entry.error === "invalid").length,
-  unavailable: ranked.filter((entry) => entry.error === "unavailable").length,
-  labelledSamples: samples.length,
-  examples: signalsToExampleRows(signals).length,
-}));
-
-const existing = new Map(
-  (await listAllBookmarks(did)).map((bookmark) => [
-    normalizeUrlForMatching(bookmark.subject),
-    bookmark,
-  ]),
-);
-const labels = await latestLabels(db, did);
-const saveable = scored.filter((entry) => {
-  const url = normalizeUrlForMatching(entry.url);
-  if (existing.has(url)) return false;
-  const label = labels.get(url);
-  return label !== "neutral" && label !== "negative";
-});
-
-const result = await applyAutoSaveGate(
-  db,
-  did,
-  saveable.map((entry) => ({
-    url: entry.url,
-    title: entry.title,
-    rawScore: entry.rawScore,
-  })),
-  {
-    calibration,
-    cutoff,
-    share,
-    band,
-    shadow: mode === "shadow",
-    modelId: model,
-    save: async (candidate) => {
-      const saved = await saveBookmark(
-        session as unknown as ReaderSession,
-        BOOKMARK_COLLECTION,
-        { subject: candidate.url, tags: ["toread"] },
-      );
-      await upsertBookmark({
-        uri: saved.uri,
-        did,
-        rkey: saved.rkey,
-        cid: saved.cid,
-        subject: candidate.url,
-        createdAt: String(saved.value.createdAt ?? new Date().toISOString()),
-        tags: ["toread"],
-        enrichedTitle: candidate.title || null,
-      });
-      existing.set(normalizeUrlForMatching(candidate.url), {
-        uri: saved.uri,
-      } as never);
+  const signals = await listSignals(db, did, { limit: "all" });
+  const samples = signals.filter((s) =>
+    s.modelVersion === modelId && s.score !== null &&
+    (s.label === "positive" || s.label === "negative")
+  ).map((s) => ({ score: s.score!, outcome: s.label === "positive" ? 1 : 0 }));
+  const calibration = fitIsotonic(samples);
+  const scorer = createLlamaScorer({ server, model: modelId });
+  const ranked = await rankReaderCandidates(db, did, [...candidates.values()], {
+    scorer: {
+      modelId,
+      score: async (prompt) => {
+        await check();
+        return scorer.score(prompt);
+      },
     },
-  },
-);
-console.log(JSON.stringify({
-  mode,
-  saved: result.saved,
-  explored: result.explored,
-  failed: result.failed,
-}));
-const precision = await gatePrecision(db, did);
-console.log(JSON.stringify({ precision }));
+    embedder: embed,
+    calibration,
+    signal: deadline,
+    maxItems: 812,
+    persist: async (input) => {
+      // Preserve the timestamp of an unchanged decision for open reader tabs.
+      const previous = prior.get(input.url);
+      if (
+        previous?.promptKey === input.promptKey &&
+        previous.modelId === modelId && previous.calibrated === input.calibrated
+      ) return;
+      await saveRanking(fenced, did, input);
+    },
+  });
+  if (ranked.some((r) => r.error) || ranked.length !== candidates.size) {
+    throw new Error("Incomplete ranking batch");
+  }
+  const saveable = ranked.filter((r) => fromMail.has(r.url));
+  for (const item of saveable) {
+    await fenced.execute({
+      sql:
+        `INSERT OR REPLACE INTO reader_suggestions(did,article_url,ranking_id)
+     SELECT did,article_url,id FROM reader_rankings WHERE did=? AND article_url=? AND model_id=? AND prompt_key=?`,
+      args: [did, item.url, modelId, item.promptKey],
+    });
+  }
+  const gate = { calibration, modelId, cutoff: 0.8, share: 0.1, band: 0.15 };
+  const shadow = await applyAutoSaveGate(fenced, did, saveable, {
+    ...gate,
+    shadow: true,
+  });
+  const precision = await gatePrecision(db, did, { modelId });
+  if (
+    live && config.publicSave && samples.length >= MIN_CALIBRATION_SAMPLES &&
+    precision.targetMet
+  ) {
+    const session = await getOAuth().sessions.getOAuthSession(did);
+    if (session.did !== did) throw new Error("Session mismatch");
+    const safe = shadow.decisions.filter((d) =>
+      verifiedArticle(d.url, approved)
+    );
+    const selected = new Set(safe.map((d) => d.url));
+    const result = await applyAutoSaveGate(
+      fenced,
+      did,
+      saveable.filter((r) => selected.has(r.url)),
+      {
+        ...gate,
+        share: 0,
+        shadow: false,
+        save: async (item) => {
+          await publishArticle(
+            fenced,
+            session,
+            BOOKMARK_COLLECTION,
+            item.url,
+            tag,
+            approved,
+            async () => {
+              await check();
+              if ((await latestLabels(db, did)).has(item.url)) {
+                throw new Error("Already seen");
+              }
+            },
+          );
+        },
+      },
+    );
+    if (result.failed) throw new Error("Publication reconciliation pending");
+  }
+  const stats = {
+    mails,
+    scored: ranked.length,
+    suggested: saveable.length,
+    samples: samples.length,
+    precision,
+  };
+  await fenced.batch([
+    ...processed.map((key) => ({
+      sql:
+        "INSERT OR IGNORE INTO reader_processed(did,generation,message_key) VALUES(?,?,?)",
+      args: [did, config.generation, key],
+    })),
+    {
+      sql:
+        "UPDATE reader_runs SET cursor=?,bookmark_offset=?,last_success=?,stats=? WHERE did=? AND lease=?",
+      args: [
+        cursor,
+        nextOffset,
+        new Date().toISOString(),
+        JSON.stringify(stats),
+        did,
+        token,
+      ],
+    },
+  ]);
+  console.log(JSON.stringify(stats));
+}
+export async function runScheduledBatch() {
+  let failed = false;
+  for (
+    const [id]
+      of (await db.execute({ sql: "SELECT did FROM reader_runs", args: [] }))
+        .rows
+  ) {
+    const did = String(id);
+    if (!comailReaderEnabledFor(did)) continue;
+    const token = await claimPilot(db, did);
+    if (!token) continue;
+    try {
+      await run(did, token);
+    } catch {
+      failed = true;
+      console.error("Reader batch failed. Cursor retained.");
+    } finally {
+      await db.execute({
+        sql:
+          "UPDATE reader_runs SET lease=NULL,expires=0 WHERE did=? AND lease=?",
+        args: [did, token],
+      });
+    }
+  }
+  return !failed;
+}
+if (import.meta.main) {
+  if (
+    !Deno.env.get("DATABASE_URL")?.startsWith("file:/") ||
+    !Deno.env.get("BASE_URL")
+  ) throw new Error("Explicit application database and origin required");
+  initOAuth(new URL(Deno.env.get("BASE_URL")!));
+
+  if (!await runScheduledBatch()) Deno.exitCode = 1;
+}

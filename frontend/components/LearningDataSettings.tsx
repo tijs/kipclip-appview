@@ -39,7 +39,7 @@ export function LearningDataSettings() {
   async function deleteData() {
     if (
       !globalThis.confirm(
-        "Delete all reader learning data for this account? Signals, rankings, calibration inputs and saved gate decisions will be removed. This cannot be undone.",
+        "Delete all reader learning data for this account? Signals, rankings, calibration inputs and saved gate decisions will be removed. This stops private ranking and cancels pending reader jobs. Your reader switch and connection are preserved. This cannot be undone.",
       )
     ) {
       return;
@@ -51,6 +51,7 @@ export function LearningDataSettings() {
       const response = await apiFetch("/api/learning", { method: "DELETE" });
       if (!response.ok) throw new Error("Could not delete learning data");
       const body = await response.json().catch(() => null);
+      globalThis.dispatchEvent(new Event("reader-reset"));
       setMessage(
         `Deleted ${body?.deleted ?? 0} learning record${
           body?.deleted === 1 ? "" : "s"

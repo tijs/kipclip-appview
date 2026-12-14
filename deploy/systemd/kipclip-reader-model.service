@@ -1,0 +1,19 @@
+[Unit]
+Description=Kipclip private reader inference
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/kipclip-reader
+Environment=LD_LIBRARY_PATH=/opt/kipclip-reader
+ExecStart=/opt/kipclip-reader/llama-server -m /opt/kipclip-reader/Qwen3-1.7B-Q8_0.gguf --alias qwen3-1.7b --host 127.0.0.1 --port 8093 -t 3 -c 4096 --cache-ram 0 -b 256 -ub 128 -np 1 --no-webui --log-disable --sleep-idle-seconds 120
+Nice=15
+CPUQuota=250%
+MemoryMax=3900M
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+IPAddressDeny=any
+IPAddressAllow=localhost
