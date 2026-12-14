@@ -10,10 +10,11 @@ import { type ReaderAction, ReaderDetail } from "./ReaderDetail.tsx";
 import { apiGet, apiPost } from "../utils/api.ts";
 
 function ReadingListCard(
-  { bookmark, dateFormat, onMarkAsRead, onOpen, onSwipe }: {
+  { bookmark, dateFormat, readerEnabled, onMarkAsRead, onOpen, onSwipe }: {
     key?: Key | null;
     bookmark: EnrichedBookmark;
     dateFormat?: DateFormatOption;
+    readerEnabled: boolean;
     onMarkAsRead: (bookmark: EnrichedBookmark) => void;
     onOpen: (bookmark: EnrichedBookmark) => void;
     onSwipe: (bookmark: EnrichedBookmark, action: ReaderAction) => void;
@@ -37,14 +38,16 @@ function ReadingListCard(
       swiped.current = false;
       return;
     }
-    onOpen(bookmark);
+    if (readerEnabled) onOpen(bookmark);
+    else globalThis.open(bookmark.subject, "_blank", "noopener,noreferrer");
   };
   const handlePointerDown = (event: ReactPointerEvent) => {
-    if (event.pointerType === "mouse") return;
+    if (!readerEnabled || event.pointerType === "mouse") return;
     swipeStart.current = { x: event.clientX, y: event.clientY };
     swiped.current = false;
   };
   const handlePointerUp = (event: ReactPointerEvent) => {
+    if (!readerEnabled) return;
     const origin = swipeStart.current;
     swipeStart.current = null;
     if (!origin) return;
@@ -63,29 +66,31 @@ function ReadingListCard(
       style={{ touchAction: "pan-y" }}
       className="relative group bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden cursor-pointer transition-shadow hover:shadow-md"
     >
-      <button
-        type="button"
-        title="Mark as read"
-        onClick={(e) => {
-          e.stopPropagation();
-          onMarkAsRead(bookmark);
-        }}
-        className="absolute top-3 right-3 z-10 p-1.5 rounded-full bg-white/90 shadow-sm border border-gray-200 text-green-600 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity hover:bg-green-50"
-      >
-        <svg
-          className="w-5 h-5"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
+      {!readerEnabled && (
+        <button
+          type="button"
+          title="Mark as read"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMarkAsRead(bookmark);
+          }}
+          className="absolute top-3 right-3 z-10 p-1.5 rounded-full bg-white/90 shadow-sm border border-gray-200 text-green-600 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity hover:bg-green-50"
         >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M5 13l4 4L19 7"
-          />
-        </svg>
-      </button>
+          <svg
+            className="w-5 h-5"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M5 13l4 4L19 7"
+            />
+          </svg>
+        </button>
+      )}
       {bookmark.image && (
         <div className="aspect-[2/1] bg-gray-100 overflow-hidden max-h-40">
           <img
@@ -279,11 +284,28 @@ export function ReadingList() {
     addBookmark,
   } = useApp();
   const [detail, setDetail] = useState<EnrichedBookmark | null>(null);
+  const [readerEnabled, setReaderEnabled] = useState(false);
   const [rankingOrder, setRankingOrder] = useState<Map<string, number>>(
     new Map(),
   );
 
   useEffect(() => {
+    let cancelled = false;
+    apiGet("/api/comail/status")
+      .then((response) => response.ok ? response.json() : null)
+      .then((body) => {
+        if (!cancelled && body?.enabled === true) setReaderEnabled(true);
+      })
+      .catch(() => {
+        // Keep the existing reading-list behaviour when the flag is unknown.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!readerEnabled) return;
     let cancelled = false;
     apiGet("/api/reader?sort=rank&limit=500")
       .then((response) => response.ok ? response.json() : null)
@@ -310,7 +332,7 @@ export function ReadingList() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [readerEnabled]);
 
   const displayedReadingList = useMemo(() => {
     if (rankingOrder.size === 0) return filteredReadingList;
@@ -512,6 +534,7 @@ export function ReadingList() {
                     key={bookmark.uri}
                     bookmark={bookmark}
                     dateFormat={dateFormat}
+                    readerEnabled={readerEnabled}
                     onMarkAsRead={markAsRead}
                     onOpen={setDetail}
                     onSwipe={(item, action) => void performAction(item, action)}
@@ -521,7 +544,7 @@ export function ReadingList() {
             )}
         </div>
       </main>
-      {detail && (
+      {readerEnabled && detail && (
         <ReaderDetail
           bookmark={detail}
           onClose={() => setDetail(null)}
