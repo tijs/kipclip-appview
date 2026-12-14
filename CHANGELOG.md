@@ -4,6 +4,13 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-12-14
+
+### Fixed
+
+- The Undo notification now uses light text for the bookmark title and a
+  high-contrast Undo button on its dark background.
+
 ## [0.30.1] - 2026-12-14
 
 ### Fixed

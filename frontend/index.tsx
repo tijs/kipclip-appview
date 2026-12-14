@@ -26,6 +26,7 @@ if (typeof document !== "undefined") {
         <App />
         <FeedbackButton />
         <Toaster
+          theme="dark"
           position="bottom-center"
           duration={3500}
           toastOptions={{
