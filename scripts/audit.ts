@@ -9,7 +9,19 @@
  * KEEP THIS LIST TINY. Each entry must name a specific advisory, say why it
  * cannot be fixed from our side, and what would let us drop it again.
  */
-const ALLOWLIST: Record<string, string> = {};
+const ALLOWLIST: Record<string, string> = {
+  // Both minimatch advisories are transitive through @atproto/lex's codegen
+  // tooling (@ts-morph/common), not the server request path. Drop when
+  // @atproto/lex updates its builder dependencies.
+  "GHSA-g3hv-75wg-m249":
+    "transitive minimatch via @atproto/lex codegen; not in the request path",
+  "GHSA-c859-jr93-m5j4":
+    "transitive minimatch via @atproto/lex codegen; not in the request path",
+  // zod 3 is pinned by @atproto-labs/did-resolver, which @atproto/lex-space
+  // uses for DID resolution. Drop when upstream allows zod >=4.6.6.
+  "GHSA-mrhx-c7xc-m3w5":
+    "transitive zod 3 via @atproto-labs/did-resolver; upstream pins ^3.23.8",
+};
 
 // deno audit colorizes output; strip ANSI before parsing.
 // deno-lint-ignore no-control-regex
