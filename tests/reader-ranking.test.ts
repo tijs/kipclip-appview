@@ -126,7 +126,7 @@ Deno.test("response parsing accepts fenced JSON, clamps and bounds", () => {
   assertEquals(parseRankResponse('{"score": "42"}').score, 42);
 });
 
-Deno.test("invalid responses never echo model text", async () => {
+Deno.test("invalid responses never echo model text", () => {
   for (const bad of ["no json", '{"score": "hot"}', '{"tags": []}', ""]) {
     const error = assertThrows(
       () => parseRankResponse(bad),

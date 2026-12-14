@@ -294,7 +294,9 @@ export function ReadingList() {
     apiGet("/api/comail/status")
       .then((response) => response.ok ? response.json() : null)
       .then((body) => {
-        if (!cancelled && body?.enabled === true) setReaderEnabled(true);
+        if (!cancelled && body?.enabled === true && body?.readerOn !== false) {
+          setReaderEnabled(true);
+        }
       })
       .catch(() => {
         // Keep the existing reading-list behaviour when the flag is unknown.

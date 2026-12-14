@@ -43,3 +43,33 @@ export function comailStatus(did: string): {
   const configured = comailSpaceType() !== null;
   return { configured, enabled: configured && comailReaderEnabledFor(did) };
 }
+
+/**
+ * Whether the new reader UI is on for an allowlisted account.
+ *
+ * The feature flag decides who may see the lab at all; the stored preference
+ * is the per-user switch inside it. With no stored preference the reader is on
+ * for an allowlisted account, so the flag alone is enough for a first test.
+ */
+export function comailReaderOn(
+  enabled: boolean,
+  stored: boolean | null,
+): boolean {
+  return enabled && (stored ?? true);
+}
+
+export type ComailConnection =
+  | "connected"
+  | "not_connected"
+  | "unauthorized"
+  | "unavailable";
+
+/** Map a listSpaces response to a user-facing connection state. */
+export function comailConnectionFrom(
+  status: number,
+  spaces: number,
+): ComailConnection {
+  if (status === 401 || status === 403) return "unauthorized";
+  if (status < 200 || status >= 300) return "unavailable";
+  return spaces > 0 ? "connected" : "not_connected";
+}

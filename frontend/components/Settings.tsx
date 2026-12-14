@@ -5,7 +5,7 @@ import {
   DATE_FORMATS,
   type DateFormatOption,
 } from "../../shared/date-format.ts";
-import { apiPost } from "../utils/api.ts";
+import { apiGet, apiPost } from "../utils/api.ts";
 import { ImportBookmarks } from "./ImportBookmarks.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SettingsSupporter } from "./SettingsSupporter.tsx";
@@ -14,11 +14,12 @@ import { ComailSettings } from "./ComailSettings.tsx";
 import { LearningDataSettings } from "./LearningDataSettings.tsx";
 import type { MergeTagDuplicatesResponse } from "../../shared/types.ts";
 
-type SettingsTab = "general" | "import" | "supporter";
+type SettingsTab = "general" | "import" | "supporter" | "lab";
 
 function tabFromHash(hash: string | undefined): SettingsTab {
   if (hash === "#import") return "import";
   if (hash === "#supporter") return "supporter";
+  if (hash === "#lab") return "lab";
   return "general";
 }
 
@@ -27,6 +28,7 @@ export function Settings() {
   const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
     tabFromHash(globalThis.location?.hash)
   );
+  const [labEnabled, setLabEnabled] = useState(false);
   const [readingListTag, setReadingListTag] = useState(
     preferences.readingListTag,
   );
@@ -87,6 +89,28 @@ export function Settings() {
     settings.instapaperEnabled,
     settings.instapaperUsername,
   ]);
+
+  // The reader lab is a per-account feature flag; hide its tab entirely
+  // for accounts outside the allowlist.
+  useEffect(() => {
+    let cancelled = false;
+    apiGet("/api/comail/status")
+      .then((response) => response.ok ? response.json() : null)
+      .then((body) => {
+        if (cancelled) return;
+        const enabled = body?.enabled === true;
+        setLabEnabled(enabled);
+        if (!enabled) {
+          setActiveTab((current) => current === "lab" ? "general" : current);
+        }
+      })
+      .catch(() => {
+        // Leave the lab hidden when the flag cannot be determined.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Update URL hash when tab changes
   useEffect(() => {
@@ -155,6 +179,7 @@ export function Settings() {
 
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: "general", label: "General" },
+    ...(labEnabled ? [{ id: "lab" as const, label: "Test Lab" }] : []),
     { id: "supporter", label: "Supporter" },
     { id: "import", label: "Import" },
   ];
@@ -253,10 +278,6 @@ export function Settings() {
           </section>
 
           <DomainTagSettings />
-
-          <ComailSettings />
-
-          <LearningDataSettings />
 
           {/* Reading List Tag — instant apply, no save button needed */}
           <section className="bg-white rounded-lg shadow-md p-6 space-y-4">
@@ -524,6 +545,19 @@ export function Settings() {
       {activeTab === "import" && <ImportBookmarks />}
 
       {activeTab === "supporter" && <SettingsSupporter />}
+
+      {activeTab === "lab" && labEnabled && (
+        <>
+          <section>
+            <h2 className="text-3xl font-bold text-gray-800 mb-3">Test Lab</h2>
+            <p className="text-gray-700 text-lg">
+              Experimental features, enabled per account.
+            </p>
+          </section>
+          <ComailSettings />
+          <LearningDataSettings />
+        </>
+      )}
     </PageShell>
   );
 }

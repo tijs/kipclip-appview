@@ -4,7 +4,9 @@
 import "./test-setup.ts";
 import { assertEquals, assertThrows } from "@std/assert";
 import {
+  comailConnectionFrom,
   comailReaderEnabledFor,
+  comailReaderOn,
   comailScopes,
   comailSpaceType,
   comailStatus,
@@ -103,4 +105,20 @@ Deno.test("configured scopes include the space read scope", () => {
   withEnv({ COMAIL_SPACE_TYPE: null }, () => {
     assertEquals(comailScopes(), BASE_OAUTH_SCOPES);
   });
+});
+
+Deno.test("the reader switch is inside the allowlist and defaults on", () => {
+  assertEquals(comailReaderOn(false, null), false);
+  assertEquals(comailReaderOn(false, true), false);
+  assertEquals(comailReaderOn(true, null), true);
+  assertEquals(comailReaderOn(true, true), true);
+  assertEquals(comailReaderOn(true, false), false);
+});
+
+Deno.test("inbox connection states map from the listSpaces response", () => {
+  assertEquals(comailConnectionFrom(200, 1), "connected");
+  assertEquals(comailConnectionFrom(200, 0), "not_connected");
+  assertEquals(comailConnectionFrom(401, 0), "unauthorized");
+  assertEquals(comailConnectionFrom(403, 0), "unauthorized");
+  assertEquals(comailConnectionFrom(500, 0), "unavailable");
 });
