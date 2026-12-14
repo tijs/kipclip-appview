@@ -2,7 +2,7 @@
  * Tests for the weights-free ranker core: example bank, anchor retrieval,
  * prompt bounds, response parsing, caching and signal mapping.
  */
-import { assert, assertEquals, assertRejects } from "@std/assert";
+import { assert, assertEquals, assertThrows } from "@std/assert";
 import type { EvalRow } from "../lib/reader/evaluation.ts";
 import {
   AnchorIndex,
@@ -128,8 +128,8 @@ Deno.test("response parsing accepts fenced JSON, clamps and bounds", () => {
 
 Deno.test("invalid responses never echo model text", async () => {
   for (const bad of ["no json", '{"score": "hot"}', '{"tags": []}', ""]) {
-    const error = await assertRejects(
-      async () => parseRankResponse(bad),
+    const error = assertThrows(
+      () => parseRankResponse(bad),
       RankerError,
     );
     assert(!error.message.includes("hot"));
@@ -157,10 +157,10 @@ Deno.test("rankItems caches identical prompts and survives one failure", async (
     summary: "",
     anchors: index,
     cache,
-    score: async () => {
+    score: () => {
       calls++;
       if (calls === 2) throw new Error("model exploded privately");
-      return 50;
+      return Promise.resolve(50);
     },
   });
   assertEquals(first.map((entry) => entry.error), [null, "unavailable", null]);
@@ -172,9 +172,9 @@ Deno.test("rankItems caches identical prompts and survives one failure", async (
     summary: "",
     anchors: index,
     cache,
-    score: async () => {
+    score: () => {
       calls++;
-      return 50;
+      return Promise.resolve(50);
     },
   });
   assertEquals(second.filter((entry) => entry.cached).length, 2);

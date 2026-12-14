@@ -139,7 +139,7 @@ Deno.test("a tag that survives the write is reported as unverified", async () =>
   pds.seed(REF.rkey, { tags: ["toread", "swift"] });
   const original = pds.records.get(REF.rkey)!;
   // Simulate a PDS that accepts the write but keeps the old value.
-  pds.makeRequest = (method, url, init) => {
+  pds.makeRequest = (method, url, _init) => {
     const path = new URL(url).pathname.split(".").pop()!;
     pds.calls.push({ method, path });
     if (path === "getRecord") {
@@ -200,12 +200,12 @@ Deno.test("saving a bookmark is verified by reading it back", async () => {
 Deno.test("a save that cannot be read back is an error", async () => {
   const pds = new FakePds();
   const original = pds.makeRequest.bind(pds);
-  pds.makeRequest = (method, url, init) => {
+  pds.makeRequest = (method, url, _init) => {
     const path = new URL(url).pathname.split(".").pop()!;
     if (path === "getRecord") {
       return Promise.resolve(new Response(null, { status: 400 }));
     }
-    return original(method, url, init);
+    return original(method, url, _init);
   };
   const error = await assertRejects(
     () =>

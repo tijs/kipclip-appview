@@ -33,7 +33,7 @@ class FakePds implements ReaderSession {
   }
 
   makeRequest(
-    method: string,
+    _method: string,
     url: string,
     init?: RequestInit,
   ): Promise<Response> {

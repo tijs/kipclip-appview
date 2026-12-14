@@ -1,6 +1,5 @@
 import { useState } from "react";
 import type { EnrichedBookmark } from "../../shared/types.ts";
-import { apiPost } from "../utils/api.ts";
 
 export type ReaderAction = "read" | "skip" | "less";
 

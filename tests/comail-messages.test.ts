@@ -67,7 +67,6 @@ class FakeReader implements MailReader {
     this.blobs = blobs;
   }
 
-  // deno-lint-ignore require-yield
   async *listAll(): AsyncGenerator<MessageItem> {
     for (const entry of this.items) yield entry;
   }

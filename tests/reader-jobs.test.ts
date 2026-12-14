@@ -175,11 +175,14 @@ Deno.test("processing drains the queue and isolates failures", async () => {
   const result = await processReaderJobs(db, {
     now: () => T0,
     limit: 5,
-    run: async (job) => {
+    run: (job) => {
       if (job.rkey === "b") {
-        throw Object.assign(new Error("private"), { code: "unavailable" });
+        return Promise.reject(
+          Object.assign(new Error("private"), { code: "unavailable" }),
+        );
       }
       seen.push(job.rkey);
+      return Promise.resolve();
     },
   });
   assertEquals(seen, ["a", "c"]);

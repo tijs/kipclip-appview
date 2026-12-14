@@ -27,11 +27,7 @@ import {
   MIN_CALIBRATION_SAMPLES,
 } from "../lib/reader/calibration.ts";
 import { latestLabels, listSignals } from "../lib/reader/store.ts";
-import {
-  addBookmarkTag,
-  type ReaderSession,
-  saveBookmark,
-} from "../lib/reader/actions.ts";
+import { type ReaderSession, saveBookmark } from "../lib/reader/actions.ts";
 import { BOOKMARK_COLLECTION } from "../lib/route-utils.ts";
 import { listAllBookmarks } from "../mirror/queries.ts";
 import { upsertBookmark } from "../mirror/upserts.ts";
