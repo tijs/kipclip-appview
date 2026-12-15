@@ -101,6 +101,45 @@ function linkedArticle(url: string, inner: string): Candidate {
   };
 }
 
+// Quote only the sentence containing an inline link. Bound the search on
+// both sides and do not cross paragraph, table or hidden content boundaries.
+const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
+function inlineExcerpt(html: string, match: RegExpMatchArray, title: string) {
+  const start = match.index!;
+  const end = start + match[0].length;
+  const before = html.slice(Math.max(0, start - 4096), start);
+  const after = html.slice(end, end + 4096);
+  const open = before.toLowerCase().lastIndexOf("<p");
+  const close = after.search(/<\/p>/i);
+  if (open < 0 || close < 0) return;
+  const block = before.slice(open);
+  if (!/^<p\b[^<>]*>/i.test(block)) return;
+  const left = block.replace(/^<p\b[^<>]*>/i, "");
+  const right = after.slice(0, close);
+  const marker = "\uFFFC";
+  const paragraph = left + marker + right;
+  if (
+    /\bhidden\b|display\s*:\s*none|visibility\s*:\s*hidden/i.test(
+      block + match[0] + right,
+    ) ||
+    /<(?!\/?(?:a|em|strong|b|i|span|u|br)\b)/i
+      .test(paragraph)
+  ) return;
+  const text = decode(paragraph.replace(/<[^>]*>/g, "")).replace(/\s+/g, " ");
+  if (text.indexOf(marker) !== text.lastIndexOf(marker)) return;
+  const sentence = sentences.segment(text).containing(text.indexOf(marker))
+    ?.segment.trim();
+  if (
+    !sentence || sentence.length < 18 || sentence.length + title.length > 300
+  ) return;
+  const excerpt = sentence.replace(marker, () => title);
+  if (
+    /@|https?:|www\.|unsubscribe|password|verification code|manage preferences/i
+      .test(excerpt)
+  ) return;
+  return "“" + excerpt + "”";
+}
+
 function acceptable(url: string): boolean {
   try {
     const parsed = new URL(url);
@@ -135,13 +174,24 @@ function acceptable(url: string): boolean {
  */
 export function extractCandidates(
   mail: MailParts,
-  { baseUrl }: { baseUrl?: string } = {},
+  { baseUrl, inlineContext = false }: {
+    baseUrl?: string;
+    inlineContext?: boolean;
+  } = {},
 ): Candidate[] {
   const found: Candidate[] = [];
   const html = typeof mail.html === "string" ? mail.html : "";
   const anchor = /<a\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi;
   for (const match of html.matchAll(anchor)) {
-    found.push(linkedArticle(match[2], match[3]));
+    const article = linkedArticle(match[2], match[3]);
+    if (
+      inlineContext && article.title && !article.description &&
+      !/<h[1-4]\b/i.test(match[3])
+    ) {
+      const excerpt = inlineExcerpt(html, match, article.title);
+      if (excerpt) article.description = excerpt;
+    }
+    found.push(article);
     if (found.length > MAX_CANDIDATES * 4) break;
   }
   const text = typeof mail.text === "string" ? mail.text : "";
@@ -228,7 +278,19 @@ export async function newsletterCandidates(
     /https:\/\/sill\.social\/digest\b/i.test(mail.html + "\n" + mail.text);
   if (!mail.newsletter && !digest) return [];
   const articles = new Map<string, Candidate>();
-  for (const entry of extractCandidates(mail)) {
+  // Sill nests a gift anchor inside the article anchor. Unwrap just that
+  // label before matching links so its closing tag cannot cut off the card.
+  const html = digest
+    ? mail.html.replace(
+      /<a\b[^<>]*>\s*\(gift link\)\s*<\/a>(?=\s*<\/p>\s*<h[1-4]\b)/gi,
+      "(gift link)",
+    )
+    : mail.html;
+  for (
+    const entry of extractCandidates({ html, text: mail.text }, {
+      inlineContext: !digest,
+    })
+  ) {
     const target = await destination(new URL(entry.url));
     if (!target) continue;
     const host = target.hostname.replace(/^www\./, "");

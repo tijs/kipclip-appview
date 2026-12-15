@@ -217,3 +217,53 @@ Deno.test("Sill cards keep the article photo and summary separate from digest na
     assertEquals((await withImage(img))[0].image, undefined);
   }
 });
+
+Deno.test("Sill nested gift links keep the outer article URL, summary and photo without swallowing adjacent cards", async () => {
+  const address = "noreply@e.sill.social";
+  const articles = await newsletterCandidates({
+    subject: "Your Sill Daily Digest",
+    newsletter: false,
+    from: { address, name: "Sill" },
+    text: "https://sill.social/digest/1",
+    html:
+      `<a href="https://news.test/story"><table><tr><td><img src="https://cdn.test/story.jpg">
+      <p>News<!-- --> <a href="https://news.test/gift?secret=private">(gift link)</a></p>
+      <h2>Full headline</h2><p>Real summary.</p></td></tr></table></a>
+      <a href="https://other.test/next"><h2>Next</h2><p>Other summary.</p></a>`,
+  }, [address]);
+  assertEquals(articles, [
+    {
+      url: "https://news.test/story",
+      title: "Full headline",
+      description: "Real summary.",
+      image: "https://cdn.test/story.jpg",
+    },
+    {
+      url: "https://other.test/next",
+      title: "Next",
+      description: "Other summary.",
+    },
+  ]);
+});
+
+Deno.test("inline links use only their own sentence as private context and skip contact details and navigation", async () => {
+  const address = "news@example.test";
+  const articles = await newsletterCandidates({
+    subject: "Issue",
+    newsletter: true,
+    from: { address, name: "Editor" },
+    text: "",
+    html:
+      `<p>Hello. We work with <a href="https://one.test/a">AI</a> and <a href="https://two.test/b">design</a> teams. More later.</p>
+    <p>Email me@example.test to learn about <a href="https://three.test/c">events</a>.</p>
+    <p hidden>This is hidden context for <a href="https://five.test/e">news</a>.</p>
+    <p><a href="https://four.test/d">Next</a></p>`,
+  }, [address]);
+  assertEquals(articles.map((a) => a.description), [
+    "“We work with AI and design teams.”",
+    "“We work with AI and design teams.”",
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});

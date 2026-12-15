@@ -4,6 +4,14 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.32.2] - 2026-12-15
+
+### Fixed
+
+- Private suggestions keep the headline, summary and image when a Sill card
+  contains a gift link. For links in newsletter prose, the reader can quote the
+  surrounding sentence when there is no article summary.
+
 ## [0.32.1] - 2026-12-14
 
 ### Fixed
