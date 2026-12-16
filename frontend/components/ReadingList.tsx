@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Key, PointerEvent as ReactPointerEvent } from "react";
+import type { Key } from "react";
 import { useApp } from "../context/AppContext.tsx";
 import { type DateFormatOption, formatDate } from "../../shared/date-format.ts";
 import type { EnrichedBookmark } from "../../shared/types.ts";
@@ -20,18 +20,15 @@ type RankedPreview =
   >
   & { index: number };
 function ReadingListCard(
-  { bookmark, dateFormat, readerEnabled, onMarkAsRead, onOpen, onSwipe }: {
+  { bookmark, dateFormat, readerEnabled, onMarkAsRead, onOpen }: {
     key?: Key | null;
     bookmark: EnrichedBookmark;
     dateFormat?: DateFormatOption;
     readerEnabled: boolean;
     onMarkAsRead: (bookmark: EnrichedBookmark) => void;
     onOpen: (bookmark: EnrichedBookmark) => void;
-    onSwipe: (bookmark: EnrichedBookmark, action: ReaderAction) => void;
   },
 ) {
-  const swipeStart = useRef<{ x: number; y: number } | null>(null);
-  const swiped = useRef(false);
   // Extract domain from URL
   const domain = (() => {
     try {
@@ -44,30 +41,9 @@ function ReadingListCard(
   const formattedDate = formatDate(bookmark.createdAt, dateFormat);
 
   const handleClick = () => {
-    if (swiped.current) {
-      swiped.current = false;
-      return;
-    }
     if (readerEnabled) onOpen(bookmark);
     else globalThis.open(bookmark.subject, "_blank", "noopener,noreferrer");
   };
-  const handlePointerDown = (event: ReactPointerEvent) => {
-    if (!readerEnabled || event.pointerType === "mouse") return;
-    swipeStart.current = { x: event.clientX, y: event.clientY };
-    swiped.current = false;
-  };
-  const handlePointerUp = (event: ReactPointerEvent) => {
-    if (!readerEnabled) return;
-    const origin = swipeStart.current;
-    swipeStart.current = null;
-    if (!origin) return;
-    const dx = event.clientX - origin.x;
-    const dy = event.clientY - origin.y;
-    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-    swiped.current = true;
-    onSwipe(bookmark, dx < 0 ? "skip" : "read");
-  };
-
   return (
     <article
       role={readerEnabled ? "button" : undefined}
@@ -78,13 +54,7 @@ function ReadingListCard(
           onOpen(bookmark);
         }
       }}
-      onPointerCancel={() => {
-        swipeStart.current = null;
-      }}
       onClick={handleClick}
-      onPointerDown={handlePointerDown}
-      onPointerUp={handlePointerUp}
-      style={{ touchAction: "pan-y" }}
       className={readerCardStyle + " cursor-pointer"}
     >
       {!readerEnabled && (
@@ -584,8 +554,8 @@ export function ReadingList() {
           </div>
           {readerEnabled && (
             <p className="text-sm text-gray-600 mb-3">
-              Swipe left to skip or right to mark as read. Both keep other tags
-              and delete bookmarks with no tags left.
+              Select a card to see its options. Read and Skip remove the
+              reading-list tag. Bookmarks with no other tags are deleted.
             </p>
           )}
           {filteredReadingList.length === 0
@@ -607,7 +577,6 @@ export function ReadingList() {
                       setDetail(bookmark);
                       void send(bookmark, "open");
                     }}
-                    onSwipe={(item, action) => void performAction(item, action)}
                   />
                 ))}
               </div>

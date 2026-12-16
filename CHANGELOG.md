@@ -4,6 +4,13 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.32.3] - 2026-12-16
+
+### Changed
+
+- Select a saved article in Reading List to open it, skip it or mark it as read.
+  Swiping no longer removes articles from your reading list.
+
 ## [0.32.2] - 2026-12-15
 
 ### Fixed

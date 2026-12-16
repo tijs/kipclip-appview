@@ -174,7 +174,8 @@ export function ComailSettings() {
         <div>
           <p className="font-medium text-gray-800">Reader UI</p>
           <p className="text-sm text-gray-500">
-            Show the ranked reading list, detail sheet and swipe actions.
+            Show ranked articles with options to open, skip or mark them as
+            read.
           </p>
         </div>
         <button

@@ -726,7 +726,7 @@ Deno.test("Test Lab shows Connected without starting authorization and hides Con
   }
 });
 
-Deno.test("reader swipe Undo cancels before any PDS request and preserves all tags", async () => {
+Deno.test("reader cards use click and keyboard without swipes and Undo preserves all tags", async () => {
   const originalFrame = globalThis.requestAnimationFrame;
   globalThis.requestAnimationFrame = (cb) => {
     cb(0);
@@ -736,7 +736,11 @@ Deno.test("reader swipe Undo cancels before any PDS request and preserves all ta
     "../../frontend/components/ReadingList.tsx"
   );
   const calls: string[] = [];
-  const view = await mount((path) => {
+  const view = await mount((path, init) => {
+    if (path === "/api/reader/actions") {
+      calls.push(JSON.parse(String(init?.body)).action);
+      return Promise.resolve(Response.json({ success: true }));
+    }
     calls.push(path);
     return Promise.resolve(
       Response.json(
@@ -759,18 +763,28 @@ Deno.test("reader swipe Undo cancels before any PDS request and preserves all ta
     const card = view.root.root.findByType("article");
     assertEquals(card.props.tabIndex, 0);
     assertEquals(card.findByType("p").children, ["Server summary"]);
-    await act(() => {
-      card.props.onPointerDown({
-        pointerType: "touch",
-        clientX: 0,
-        clientY: 0,
-      });
-      card.props.onPointerUp({
-        pointerType: "touch",
-        clientX: -120,
-        clientY: 0,
-      });
-    });
+    const guidance = view.root.root.findAllByType("p").map((p: any) =>
+      p.children.join("")
+    ).join(" ");
+    assertEquals(guidance.includes("Select a card"), true);
+    assertEquals(
+      guidance.includes("Bookmarks with no other tags are deleted"),
+      true,
+    );
+    assertEquals(/swipe/i.test(guidance), false);
+    assertEquals(card.props.onPointerDown, undefined);
+    assertEquals(card.props.onPointerUp, undefined);
+    const choose = async (label: string) => {
+      const dialog = view.root.root.findByType("dialog");
+      const button = dialog.findAllByType("button").find((b: any) =>
+        b.findAllByType("span").some((span: any) =>
+          span.children.includes(label)
+        )
+      );
+      await act(() => button.props.onClick());
+    };
+    await act(() => card.props.onClick());
+    await choose("Skip");
     assertEquals(view.root.root.findAllByType("article").length, 0);
     const undo = toast.getHistory().findLast((t: any) =>
       t.description === "Test"
@@ -778,18 +792,10 @@ Deno.test("reader swipe Undo cancels before any PDS request and preserves all ta
     await act(() => undo.onClick());
     assertEquals(view.root.root.findAllByType("article").length, 1);
     const restored = view.root.root.findByType("article");
-    await act(() => {
-      restored.props.onPointerDown({
-        pointerType: "touch",
-        clientX: 0,
-        clientY: 0,
-      });
-      restored.props.onPointerUp({
-        pointerType: "touch",
-        clientX: 120,
-        clientY: 0,
-      });
-    });
+    await act(() =>
+      restored.props.onKeyDown({ key: "Enter", preventDefault() {} })
+    );
+    await choose("Read");
     const panel = view.root.root.findByType("dialog");
     await act(() =>
       panel.findAllByType("button").find((b: any) =>
@@ -797,7 +803,7 @@ Deno.test("reader swipe Undo cancels before any PDS request and preserves all ta
       ).props.onClick()
     );
     assertEquals(view.api.bookmarks, [a]);
-    assertEquals(calls.includes("/api/reader/actions"), false);
+    assertEquals(calls.filter((c) => !c.startsWith("/")), ["open", "open"]);
     assertEquals(calls.includes("/api/bookmarks"), false);
   } finally {
     await view.close();

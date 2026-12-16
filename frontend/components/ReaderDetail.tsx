@@ -26,7 +26,8 @@ export function ReaderDetail(
 ) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const el = dialog.current!;
+    const el = dialog.current;
+    if (!el) return;
     const previous = document.activeElement;
     el.showModal();
     return () => {
