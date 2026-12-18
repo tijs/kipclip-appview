@@ -4,6 +4,13 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.32.4] - 2026-12-18
+
+### Fixed
+
+- Recheck temporarily unavailable PDS accounts on the next daily scan, leaving
+  room for timer jitter so recovered accounts do not wait an extra day.
+
 ## [0.32.3] - 2026-12-16
 
 ### Changed

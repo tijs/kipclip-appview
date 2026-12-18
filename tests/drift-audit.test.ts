@@ -197,6 +197,58 @@ Deno.test("auditTrackedDrift suppresses probing during unavailable-PDS cooldown"
   });
 });
 
+Deno.test("daily audit probes a recovered PDS despite yesterday's later failure", async () => {
+  await withClean(async () => {
+    await db.execute({
+      sql: "INSERT INTO tracked_dids (did, pds_url, added_at) VALUES (?, ?, ?)",
+      args: [DID, PDS, 1],
+    });
+    const originalNow = Date.now;
+    const originalFetch = globalThis.fetch;
+    const failedAt = Date.parse("2026-12-17T05:35:50Z");
+    let now = failedAt;
+    let healthy = false;
+    let probes = 0;
+    Date.now = () => now;
+    globalThis.fetch = (() => {
+      probes++;
+      return Promise.resolve(
+        healthy
+          ? Response.json({ records: [] })
+          : new Response("PDS down", { status: 503 }),
+      );
+    }) as typeof fetch;
+    try {
+      const failed = await auditTrackedDrift();
+      assertEquals(failed.errors.length, 1);
+      // Model a deadline persisted by the previous 24h policy.
+      await db.execute({
+        sql: "UPDATE tap_repo_state SET next_check_at = ? WHERE did = ?",
+        args: [failedAt + 24 * 60 * 60 * 1000, DID],
+      });
+      healthy = true;
+      now = Date.parse("2026-12-17T06:00:00Z");
+      assertEquals((await auditTrackedDrift()).skipped.length, 1);
+      assertEquals(probes, 1);
+
+      now = Date.parse("2026-12-18T05:00:00Z");
+      const recovered = await auditTrackedDrift();
+      assertEquals(probes, 2);
+      assertEquals(recovered.errors.length, 0);
+      assertEquals(recovered.skipped.length, 0);
+      assertEquals(recovered.rows[0].pds, 0);
+      const state = await db.execute({
+        sql: "SELECT did FROM tap_repo_state WHERE did = ?",
+        args: [DID],
+      });
+      assertEquals(state.rows.length, 0);
+    } finally {
+      Date.now = originalNow;
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 Deno.test("auditTrackedDrift clears quarantine state when the repo recovers", async () => {
   await withClean(async () => {
     await db.execute({

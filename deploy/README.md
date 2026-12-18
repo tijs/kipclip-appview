@@ -174,6 +174,13 @@ and a failed/unverifiable delete exits 2 (`AUDIT-FAILED`) — never a clean run.
 (`SupplementaryGroups=tap`) so the delete can reach TAP's repo table without
 broadening access.
 
+Unavailable PDS endpoints use a 23-hour retry cooldown. The one-hour margin
+allows the next daily scan to probe them even when yesterday's failure was later
+because of timer jitter or audit duration. Eligibility also caps older persisted
+24-hour deadlines at 23 hours from the last probe, without rewriting failure
+evidence. Rechecks still happen on timer passes, not at the deadline itself; the
+seven-day confirmed-missing policy is unchanged.
+
 Reconcile also uses `SupplementaryGroups=tap` for its SELECT-only forwarding
 audit. Unlike drift-alert, its `ProtectSystem=strict` sandbox keeps
 `/var/lib/tap` read-only (`ReadWritePaths` contains only `/var/lib/kipclip`).

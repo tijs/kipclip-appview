@@ -124,6 +124,47 @@ Deno.test("unavailable-in-cooldown blocks re-probing; recheck-due list surfaces 
   });
 });
 
+Deno.test("unavailable cooldown expires at 23h, including persisted 24h deadlines", async () => {
+  await withClean(async () => {
+    const originalNow = Date.now;
+    const failedAt = Date.parse("2026-12-17T05:35:50Z");
+    let now = failedAt;
+    Date.now = () => now;
+    try {
+      await recordRepoUnavailable(DID, "unavailable");
+      await recordRepoUnavailable(DID2, "unavailable");
+      const legacyDeadline = failedAt + 24 * 60 * 60 * 1000;
+      await db.execute({
+        sql: "UPDATE tap_repo_state SET next_check_at = ? WHERE did = ?",
+        args: [legacyDeadline, DID2],
+      });
+
+      now = failedAt + 23 * 60 * 60 * 1000 - 1;
+      for (const did of [DID, DID2]) {
+        assertEquals(await isUnavailableInCooldown(did), true);
+      }
+      assertEquals(await listUnavailableRecheckDue(), []);
+
+      now++;
+      for (const did of [DID, DID2]) {
+        assertEquals(await isUnavailableInCooldown(did), false);
+      }
+      const due = await listUnavailableRecheckDue();
+      assertEquals(due.map((r) => r.did).sort(), [DID, DID2].sort());
+      assertEquals(due.map((r) => r.nextCheckAt), [now, now]);
+      assertEquals(await listQuarantineCandidates(), []);
+      // Reading eligibility must preserve the original failure evidence.
+      const stored = await db.execute({
+        sql: "SELECT next_check_at FROM tap_repo_state WHERE did = ?",
+        args: [DID2],
+      });
+      assertEquals(Number(stored.rows[0][0]), legacyDeadline);
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+});
+
 Deno.test("error classification drives the cooldown state; RepoNotFound evidence wins", async () => {
   await withClean(async () => {
     // 5xx from the PDS = infra uncertainty, never `missing`.

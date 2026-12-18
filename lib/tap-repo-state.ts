@@ -27,9 +27,9 @@ import { db } from "./db.ts";
 
 export type TapRepoState = "missing" | "unavailable";
 
-/** Cooldown before re-probing an unavailable PDS (24h). The daily audit is
- * the only kipclip-side prober; a daily cadence is the natural bound. */
-export const UNAVAILABLE_PDS_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+/** Leave an hour of headroom for daily timer jitter and audit duration.
+ * A full 24h from a late failure can miss the next day's earlier scan. */
+export const UNAVAILABLE_PDS_COOLDOWN_MS = 23 * 60 * 60 * 1000;
 
 export interface TapRepoStateRow {
   did: string;
@@ -132,13 +132,14 @@ export async function markRepoHealthy(did: string): Promise<void> {
   });
 }
 
-/** True while an unavailable PDS is inside its cooldown window. */
+/** True while an unavailable PDS is inside its cooldown window.
+ * Cap existing 24h deadlines too, without rewriting persisted evidence. */
 export async function isUnavailableInCooldown(did: string): Promise<boolean> {
   const now = Date.now();
   const res = await db.execute({
     sql:
-      "SELECT 1 FROM tap_repo_state WHERE did = ? AND state = 'unavailable' AND next_check_at > ?",
-    args: [did, now],
+      "SELECT 1 FROM tap_repo_state WHERE did = ? AND state = 'unavailable' AND next_check_at > ? AND last_checked_at > ?",
+    args: [did, now, now - UNAVAILABLE_PDS_COOLDOWN_MS],
   });
   return res.rows.length > 0;
 }
@@ -196,8 +197,8 @@ export async function listUnavailableRecheckDue(): Promise<TapRepoStateRow[]> {
   const now = Date.now();
   const res = await db.execute({
     sql:
-      "SELECT did, state, first_seen_at, last_checked_at, next_check_at, failure_count, last_error_class FROM tap_repo_state WHERE state = 'unavailable' AND next_check_at <= ? ORDER BY next_check_at ASC",
-    args: [now],
+      "SELECT did, state, first_seen_at, last_checked_at, MIN(next_check_at, last_checked_at + ?) AS next_check_at, failure_count, last_error_class FROM tap_repo_state WHERE state = 'unavailable' AND (next_check_at <= ? OR last_checked_at <= ?) ORDER BY next_check_at ASC",
+    args: [UNAVAILABLE_PDS_COOLDOWN_MS, now, now - UNAVAILABLE_PDS_COOLDOWN_MS],
   });
   return rowsToState(res.rows);
 }
