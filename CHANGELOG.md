@@ -4,6 +4,14 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-21
+
+### Added
+
+- Download your bookmarks as a Firefox-style HTML file from **Settings → Import
+  & Export**. The file includes links, titles, tags, and dates. Thanks to the
+  [UserInput reporter][bookmark-export-request] for suggesting the export.
+
 ## [0.33.0] - 2026-12-21
 
 ### Added
@@ -1833,7 +1841,9 @@ timeout can also lead to a retry.
 - Kip logo and "Find it, Kip it" tagline
 
 [bookmark-title-request]: https://userinput.app/d/did:plc:s2r4edvmb4vcyfpnqlnktn4w/3n4no6x3dht2c?lang=en
-[Unreleased]: https://github.com/tijs/kipclip-appview/compare/v0.33.0...HEAD
+[bookmark-export-request]: https://userinput.app/d/did:plc:vlmbdapcpzahakiunldrzeji/3mrsavbgrco22?lang=en
+[Unreleased]: https://github.com/tijs/kipclip-appview/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/tijs/kipclip-appview/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/tijs/kipclip-appview/compare/v0.32.4...v0.33.0
 [0.28.5]: https://github.com/tijs/kipclip-appview/compare/v0.28.4...v0.28.5
 [0.28.4]: https://github.com/tijs/kipclip-appview/compare/v0.28.3...v0.28.4
