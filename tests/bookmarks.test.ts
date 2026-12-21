@@ -10,6 +10,7 @@ import { assertEquals, assertExists } from "@std/assert";
 import { app } from "../main.ts";
 import { initOAuth } from "../lib/oauth-config.ts";
 import { setTestSessionProvider } from "../lib/session.ts";
+import { getAnnotation } from "../mirror/queries.ts";
 import {
   createHtmlResponse,
   createMockSessionResult,
@@ -80,7 +81,7 @@ Deno.test({
       const req = new Request("https://kipclip.com/api/bookmarks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: "https://example.com/page" }),
+        body: JSON.stringify({ url: "https://example.com/page", title: "  " }),
       });
 
       const res = await handler(req);
@@ -833,6 +834,77 @@ function annotationPutRecords(
 }
 
 Deno.test({
+  name: "POST /api/bookmarks - writes a custom title and bookmark together",
+  async fn() {
+    const sessionResult = createMockSessionResult();
+    const session = sessionResult.session!;
+    const original = session.makeRequest.bind(session);
+    session.makeRequest = (method, endpoint, options) => {
+      if (!endpoint.endsWith(".applyWrites")) {
+        return original(method, endpoint, options);
+      }
+      const { writes } = JSON.parse(String(options?.body));
+      const [bookmark, annotation] = writes;
+      const uri = `at://${session.did}/${bookmark.collection}/${bookmark.rkey}`;
+
+      assertEquals(writes.length, 2);
+      assertEquals(bookmark.collection, "community.lexicon.bookmarks.bookmark");
+      assertEquals(bookmark.value.title, undefined);
+      assertEquals(annotation.collection, "com.kipclip.annotation");
+      assertEquals(annotation.rkey, bookmark.rkey);
+      assertEquals(annotation.value.subject, uri);
+      assertEquals(annotation.value.title, "My title");
+      if (bookmark.value.subject !== YT_URL) {
+        assertEquals(annotation.value.description, "A test page");
+      }
+      return Promise.resolve(createPdsResponse({
+        results: [
+          { uri, cid: "bookmark-cid" },
+          {
+            uri:
+              `at://${session.did}/${annotation.collection}/${annotation.rkey}`,
+            cid: "annotation-cid",
+          },
+        ],
+      }));
+    };
+    setTestSessionProvider(() => Promise.resolve(sessionResult));
+    mockGlobalFetch(
+      new Map([[
+        "example.com",
+        createHtmlResponse({
+          title: "Website title",
+          description: "A test page",
+        }),
+      ]]),
+    );
+
+    try {
+      for (const url of ["https://example.com/custom-title", YT_URL]) {
+        const res = await handler(
+          new Request("https://kipclip.com/api/bookmarks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url, title: "  My title  " }),
+          }),
+        );
+        assertEquals(res.status, 200);
+        const { bookmark } = await res.json();
+        assertEquals(bookmark.title, "My title");
+        const rkey = bookmark.uri.split("/").pop();
+        const mirrored = await getAnnotation(
+          `at://${session.did}/com.kipclip.annotation/${rkey}`,
+        );
+        assertEquals(mirrored?.title, "My title");
+      }
+    } finally {
+      setTestSessionProvider(null);
+      restoreFetch();
+    }
+  },
+});
+
+Deno.test({
   name:
     "POST /api/bookmarks - skips the annotation sidecar when YouTube metadata is empty",
   async fn() {
@@ -926,7 +998,7 @@ Deno.test({
 
 Deno.test({
   name:
-    "POST /api/bookmarks/:rkey/enrich - preserves the note and writes fresh metadata on success",
+    "POST /api/bookmarks/:rkey/enrich - preserves the saved title, note, and summary while adding an image",
   async fn() {
     const bookmarkRecord = {
       uri: YT_BOOKMARK_URI,
@@ -942,7 +1014,7 @@ Deno.test({
       cid: "cidann1",
       value: {
         subject: YT_BOOKMARK_URI,
-        title: "Old Title",
+        title: "My saved title",
         note: "keep me",
         description: "Saved summary",
       },
@@ -989,14 +1061,16 @@ Deno.test({
 
       const body = await res.json();
       assertEquals(body.success, true);
-      assertEquals(body.bookmark.title, "baseline Video Title");
+      assertEquals(body.bookmark.title, "My saved title");
+      assertEquals(body.bookmark.image, YT_THUMB);
       assertEquals(body.bookmark.note, "keep me");
       assertEquals(body.bookmark.description, "Saved summary");
 
       const writes = annotationPutRecords(calls);
       assertEquals(writes.length, 1);
       const written = JSON.parse(writes[0].body!);
-      assertEquals(written.record.title, "baseline Video Title");
+      assertEquals(written.record.title, "My saved title");
+      assertEquals(written.record.image, YT_THUMB);
       assertEquals(written.record.note, "keep me");
       assertEquals(written.record.description, "Saved summary");
     } finally {

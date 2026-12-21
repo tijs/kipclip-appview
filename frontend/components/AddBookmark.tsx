@@ -8,6 +8,7 @@ import { DuplicateWarning } from "./DuplicateWarning.tsx";
 import { TagInput } from "./TagInput.tsx";
 import { DomainTagSuggestions } from "./DomainTagSuggestions.tsx";
 import { Button } from "./Button.tsx";
+import { BookmarkTitleInput } from "./BookmarkTitleInput.tsx";
 
 interface AddBookmarkProps {
   onClose: () => void;
@@ -24,6 +25,7 @@ export function AddBookmark({
 }: AddBookmarkProps) {
   const { bookmarks } = useApp();
   const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +46,7 @@ export function AddBookmark({
     try {
       const response = await apiPost("/api/bookmarks", {
         url: url.trim(),
+        title: title.trim(),
         tags,
       });
 
@@ -86,7 +89,7 @@ export function AddBookmark({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-lg max-w-md w-full p-6 fade-in">
+      <div className="bg-white rounded-lg max-w-md w-full max-h-full overflow-y-auto p-6 fade-in">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xl font-bold text-gray-800">Add Bookmark</h3>
           <button
@@ -98,6 +101,15 @@ export function AddBookmark({
             ×
           </button>
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm"
+          >
+            {error}
+          </div>
+        )}
 
         {duplicates
           ? (
@@ -130,6 +142,12 @@ export function AddBookmark({
                 />
               </div>
 
+              <BookmarkTitleInput
+                value={title}
+                onChange={setTitle}
+                disabled={loading}
+              />
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Tags (optional)
@@ -149,12 +167,6 @@ export function AddBookmark({
                   disabled={loading}
                 />
               </div>
-
-              {error && (
-                <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
-                  {error}
-                </div>
-              )}
 
               <div className="flex gap-3">
                 <Button
@@ -178,11 +190,6 @@ export function AddBookmark({
               </div>
             </form>
           )}
-
-        <p className="text-xs text-gray-500 mt-4 text-center">
-          The page title will be automatically fetched and saved with your
-          bookmark
-        </p>
       </div>
     </div>
   );

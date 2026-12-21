@@ -9,6 +9,7 @@ import { DuplicateWarning } from "./DuplicateWarning.tsx";
 import { TagInput } from "./TagInput.tsx";
 import { DomainTagSuggestions } from "./DomainTagSuggestions.tsx";
 import { Button } from "./Button.tsx";
+import { BookmarkTitleInput } from "./BookmarkTitleInput.tsx";
 import { buildLoginRedirectUrl } from "../../shared/login-redirect.ts";
 
 export function Save() {
@@ -20,6 +21,7 @@ export function Save() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState("");
+  const [title, setTitle] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [availableTags, setAvailableTags] = useState<EnrichedTag[]>([]);
   const [duplicates, setDuplicates] = useState<EnrichedBookmark[] | null>(null);
@@ -111,7 +113,7 @@ export function Save() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ url: url.trim(), tags }),
+        body: JSON.stringify({ url: url.trim(), title: title.trim(), tags }),
       });
 
       // If session expired, redirect to login with current page
@@ -303,6 +305,15 @@ export function Save() {
           Signed in as <span className="font-medium">@{session.handle}</span>
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm"
+          >
+            {error}
+          </div>
+        )}
+
         {duplicates
           ? (
             <DuplicateWarning
@@ -334,6 +345,12 @@ export function Save() {
                 />
               </div>
 
+              <BookmarkTitleInput
+                value={title}
+                onChange={setTitle}
+                disabled={saving}
+              />
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Tags (optional)
@@ -360,12 +377,6 @@ export function Save() {
                   to add a new tag
                 </p>
               </div>
-
-              {error && (
-                <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
-                  {error}
-                </div>
-              )}
 
               <Button
                 type="submit"

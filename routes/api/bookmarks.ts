@@ -44,6 +44,8 @@ import {
 import { autoEnrollIfNeeded } from "../../lib/auto-enroll.ts";
 import { captureMessage } from "../../lib/sentry.ts";
 import { invalidateCachedTags } from "../../lib/tag-cache.ts";
+import { BOOKMARK_TITLE_MAX_LENGTH } from "../../shared/types.ts";
+import { generateTidForTimestamp } from "../../lib/tid.ts";
 import type {
   AddBookmarkRequest,
   AddBookmarkResponse,
@@ -202,6 +204,19 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
         return Response.json({ error: "Invalid URL format" }, { status: 400 });
       }
 
+      if (body.title !== undefined && typeof body.title !== "string") {
+        return Response.json({ error: "Title must be a string" }, {
+          status: 400,
+        });
+      }
+      const customTitle = body.title?.trim();
+      if (customTitle && customTitle.length > BOOKMARK_TITLE_MAX_LENGTH) {
+        return Response.json({
+          error:
+            `Title must be at most ${BOOKMARK_TITLE_MAX_LENGTH} characters`,
+        }, { status: 400 });
+      }
+
       // Validate optional tags
       let validatedTags: string[] = [];
       let tagRecords: any[] | undefined;
@@ -227,31 +242,68 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
       }
 
       const metadata = await extractUrlMetadata(body.url);
-      const hasMetadata = isNonEmptyUrlMetadata(metadata);
-      const createdAt = new Date().toISOString();
+      if (customTitle) metadata.title = customTitle;
+      const now = new Date();
+      const createdAt = now.toISOString();
 
-      // Write clean bookmark record (standard fields only)
+      const did = oauthSession.did;
       const record = { subject: body.url, createdAt, tags: validatedTags };
+      let data: { uri: string; cid: string };
+      let savedAnnotation: { uri: string; cid: string } | undefined;
 
-      const response = await oauthSession.makeRequest(
-        "POST",
-        `${oauthSession.pdsUrl}/xrpc/com.atproto.repo.createRecord`,
-        {
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            repo: oauthSession.did,
-            collection: BOOKMARK_COLLECTION,
-            record,
-          }),
-        },
-      );
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Failed to create record: ${errorText}`);
+      if (customTitle) {
+        // Save the bookmark and its chosen title in one PDS transaction.
+        const rkey = generateTidForTimestamp(now);
+        const response = await oauthSession.makeRequest(
+          "POST",
+          `${oauthSession.pdsUrl}/xrpc/com.atproto.repo.applyWrites`,
+          {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              repo: did,
+              writes: [
+                {
+                  $type: "com.atproto.repo.applyWrites#create",
+                  collection: BOOKMARK_COLLECTION,
+                  rkey,
+                  value: record,
+                },
+                {
+                  $type: "com.atproto.repo.applyWrites#create",
+                  collection: ANNOTATION_COLLECTION,
+                  rkey,
+                  value: {
+                    subject: `at://${did}/${BOOKMARK_COLLECTION}/${rkey}`,
+                    ...metadata,
+                    createdAt,
+                  },
+                },
+              ],
+            }),
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Failed to save bookmark: ${await response.text()}`);
+        }
+        ({ results: [data, savedAnnotation] } = await response.json());
+      } else {
+        const response = await oauthSession.makeRequest(
+          "POST",
+          `${oauthSession.pdsUrl}/xrpc/com.atproto.repo.createRecord`,
+          {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              repo: did,
+              collection: BOOKMARK_COLLECTION,
+              record,
+            }),
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Failed to create record: ${await response.text()}`);
+        }
+        data = await response.json();
       }
-
-      const data = await response.json();
       const rkey = extractRkey(data.uri);
 
       // Mirror-write bookmark immediately so the new row is visible on
@@ -286,39 +338,42 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
       // records-first preview queue repairs the bookmark later. Persisting a
       // subject+createdAt-only annotation would shadow real metadata on a
       // future re-enrich.
-      if (rkey && hasMetadata) {
+      if (rkey && isNonEmptyUrlMetadata(metadata)) {
         const annotation: AnnotationRecord = {
           subject: data.uri,
-          title: metadata.title,
-          description: metadata.description,
-          favicon: metadata.favicon,
-          image: metadata.image,
+          ...metadata,
           createdAt,
         };
-        writeAnnotation(oauthSession, rkey, annotation)
-          .then((result) => {
-            if (result.ok && result.uri && result.cid) {
-              return upsertAnnotation({
-                uri: result.uri,
-                did: oauthSession.did,
-                rkey,
-                cid: result.cid,
-                subject: data.uri,
-                title: annotation.title ?? null,
-                description: annotation.description ?? null,
-                favicon: annotation.favicon ?? null,
-                image: annotation.image ?? null,
-                note: annotation.note ?? null,
-              }).catch((err) =>
-                captureMessage("annotation mirror-write failed", "warning", {
-                  op: "POST /api/bookmarks",
-                  did: oauthSession.did,
-                  error: String(err),
-                })
-              );
-            }
-          })
-          .catch((err) => console.error("Failed to create annotation:", err));
+        const mirrorAnnotation = (uri: string, cid: string) =>
+          upsertAnnotation({
+            uri,
+            did,
+            rkey,
+            cid,
+            subject: data.uri,
+            title: annotation.title ?? null,
+            description: annotation.description ?? null,
+            favicon: annotation.favicon ?? null,
+            image: annotation.image ?? null,
+            note: null,
+          }).catch((err) =>
+            captureMessage("annotation mirror-write failed", "warning", {
+              op: "POST /api/bookmarks",
+              did,
+              error: String(err),
+            })
+          );
+        if (savedAnnotation) {
+          await mirrorAnnotation(savedAnnotation.uri, savedAnnotation.cid);
+        } else {
+          writeAnnotation(oauthSession, rkey, annotation)
+            .then((result) => {
+              if (result.ok && result.uri && result.cid) {
+                return mirrorAnnotation(result.uri, result.cid);
+              }
+            })
+            .catch((err) => console.error("Failed to create annotation:", err));
+        }
       }
 
       const bookmark: EnrichedBookmark = {
@@ -616,7 +671,7 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
         }, { status: 503 });
       }
 
-      // Partial page metadata must not erase a saved summary or image.
+      // Background refresh preserves saved titles, summaries, and images.
       const currentAnnotation = await fetchOwnerAnnotationRecord(
         oauthSession,
         rkey,
@@ -624,6 +679,7 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
       const existingNote: string | undefined = currentAnnotation?.value?.note;
       const previous = currentAnnotation?.value;
       const fallback = currentRecord.value.$enriched;
+      metadata.title = previous?.title || fallback?.title || metadata.title;
       if (!metadata.description?.trim()) {
         metadata.description = previous?.description || fallback?.description;
       }

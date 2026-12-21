@@ -20,7 +20,7 @@ export interface BookmarkRecord {
 export interface EnrichedBookmark extends BookmarkRecord {
   uri: string; // AT Protocol URI for this record
   cid: string; // Content ID
-  title?: string; // Extracted page title
+  title?: string; // Saved or extracted page title
   description?: string; // Extracted meta description
   favicon?: string; // Extracted favicon URL
   image?: string; // Preview image (og:image)
@@ -42,8 +42,11 @@ export interface AnnotationRecord {
 }
 
 // API request/response types
+export const BOOKMARK_TITLE_MAX_LENGTH = 1000;
+
 export interface AddBookmarkRequest {
   url: string;
+  title?: string;
   tags?: string[];
 }
 
