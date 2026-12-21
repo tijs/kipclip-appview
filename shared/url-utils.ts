@@ -67,3 +67,15 @@ export function normalizeUrlForMatching(urlString: string): string | null {
     return null;
   }
 }
+
+/**
+ * Validate that a URL is a valid HTTP(S) URL.
+ */
+export function isValidHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}

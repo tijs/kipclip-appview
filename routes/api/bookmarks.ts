@@ -4,6 +4,8 @@
  * Enrichment metadata and notes are stored in annotation sidecar records.
  */
 
+import { exportBookmarksHtml } from "../../lib/bookmark-export.ts";
+import type { SessionInterface } from "@tijs/atproto-oauth";
 import type { App } from "../../lib/http-app.ts";
 import {
   extractUrlMetadata,
@@ -59,6 +61,24 @@ import type {
 } from "../../shared/types.ts";
 import { normalizeUrlForMatching } from "../../shared/url-utils.ts";
 
+async function loadBookmarksFromPds(
+  oauthSession: SessionInterface,
+  requireComplete = false,
+): Promise<EnrichedBookmark[]> {
+  const [bookmarkRecords, annotationResult] = await Promise.all([
+    listAllRecords(oauthSession, BOOKMARK_COLLECTION, { requireComplete }),
+    fetchAnnotationMap(oauthSession, { requireComplete }),
+  ]);
+
+  return bookmarkRecords.map(
+    (record: any) => {
+      const rkey = extractRkey(record.uri);
+      const annotation = rkey ? annotationResult.map.get(rkey) : undefined;
+      return mapBookmarkRecord(record, annotation);
+    },
+  ).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 export function registerBookmarkRoutes(app: App<any>): App<any> {
   // List bookmarks
   app = app.get("/api/bookmarks", async (ctx) => {
@@ -106,18 +126,7 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
         }
       }
 
-      const [bookmarkRecords, annotationResult] = await Promise.all([
-        listAllRecords(oauthSession, BOOKMARK_COLLECTION),
-        fetchAnnotationMap(oauthSession),
-      ]);
-
-      const bookmarks: EnrichedBookmark[] = bookmarkRecords.map(
-        (record: any) => {
-          const rkey = extractRkey(record.uri);
-          const annotation = rkey ? annotationResult.map.get(rkey) : undefined;
-          return mapBookmarkRecord(record, annotation);
-        },
-      ).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const bookmarks = await loadBookmarksFromPds(oauthSession);
 
       const result: ListBookmarksResponse = { bookmarks };
       return setSessionCookie(Response.json(result), setCookieHeader);
@@ -127,6 +136,31 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
         return Response.json({ bookmarks: [] });
       }
       return Response.json({ error: error.message }, { status: 500 });
+    }
+  });
+
+  app = app.get("/api/bookmarks/export", async (ctx) => {
+    try {
+      const { session, setCookieHeader, error } = await getSessionFromRequest(
+        ctx.req,
+      );
+      if (!session) return createAuthErrorResponse(error);
+
+      const bookmarks = await loadBookmarksFromPds(session, true);
+      const response = new Response(exportBookmarksHtml(bookmarks), {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Disposition":
+            'attachment; filename="kipclip-bookmarks.html"',
+          "Cache-Control": "private, no-store",
+        },
+      });
+      return setSessionCookie(response, setCookieHeader);
+    } catch (error) {
+      console.warn("Bookmark export failed:", error);
+      return Response.json({
+        error: "Could not read your complete bookmark collection. Try again.",
+      }, { status: 502 });
     }
   });
 

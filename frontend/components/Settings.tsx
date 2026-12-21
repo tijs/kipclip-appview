@@ -6,6 +6,7 @@ import {
   type DateFormatOption,
 } from "../../shared/date-format.ts";
 import { apiGet, apiPost } from "../utils/api.ts";
+import { ExportBookmarks } from "./ExportBookmarks.tsx";
 import { ImportBookmarks } from "./ImportBookmarks.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SettingsSupporter } from "./SettingsSupporter.tsx";
@@ -178,14 +179,17 @@ export function Settings() {
     { id: "general", label: "General" },
     { id: "lab", label: "Test Lab" },
     { id: "supporter", label: "Supporter" },
-    { id: "import", label: "Import" },
+    { id: "import", label: "Import & Export" },
   ];
 
   return (
     <PageShell>
       {/* Tab bar */}
       <div className="border-b border-gray-200">
-        <nav className="flex gap-6" aria-label="Settings tabs">
+        <nav
+          className="flex flex-wrap gap-x-6 gap-y-2"
+          aria-label="Settings tabs"
+        >
           {tabs.map((tab) => (
             <button
               key={tab.id}
@@ -557,7 +561,12 @@ export function Settings() {
         </>
       )}
 
-      {activeTab === "import" && <ImportBookmarks />}
+      {activeTab === "import" && (
+        <>
+          <ExportBookmarks />
+          <ImportBookmarks />
+        </>
+      )}
 
       {activeTab === "supporter" && <SettingsSupporter />}
 

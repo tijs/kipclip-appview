@@ -3,6 +3,8 @@
  * Supports Netscape HTML, Pinboard JSON, Pocket CSV, and Instapaper CSV.
  */
 
+import { decode } from "html-entities";
+import { isValidHttpUrl } from "../shared/url-utils.ts";
 import type { ImportedBookmark } from "../shared/types.ts";
 
 export type ImportFormat = "netscape" | "pinboard" | "pocket" | "instapaper";
@@ -69,18 +71,6 @@ export function parseBookmarkFile(
 }
 
 /**
- * Validate that a URL is a valid HTTP(S) URL.
- */
-function isValidHttpUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Convert a Unix timestamp (seconds) to ISO 8601.
  */
 function unixToIso(timestamp: string | number): string | undefined {
@@ -103,19 +93,20 @@ export function parseNetscapeHtml(html: string): ImportedBookmark[] {
   let match;
   while ((match = linkRegex.exec(html)) !== null) {
     const attrs = match[1];
-    const title = match[2].trim();
+    const title = decode(match[2]).trim();
 
     const hrefMatch = attrs.match(/HREF="([^"]*)"/i);
     if (!hrefMatch) continue;
 
-    const url = hrefMatch[1];
+    const url = decode(hrefMatch[1], { scope: "attribute" });
     if (!isValidHttpUrl(url)) continue;
 
     const addDateMatch = attrs.match(/ADD_DATE="([^"]*)"/i);
     const tagsMatch = attrs.match(/TAGS="([^"]*)"/i);
 
     const tags = tagsMatch
-      ? tagsMatch[1].split(",").map((t) => t.trim()).filter(Boolean)
+      ? decode(tagsMatch[1], { scope: "attribute" }).split(",")
+        .map((t) => t.trim()).filter(Boolean)
       : [];
 
     bookmarks.push({

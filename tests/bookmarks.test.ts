@@ -8,6 +8,7 @@ import "./test-setup.ts";
 
 import { assertEquals, assertExists } from "@std/assert";
 import { app } from "../main.ts";
+import { parseBookmarkFile } from "../lib/import-parsers.ts";
 import { initOAuth } from "../lib/oauth-config.ts";
 import { setTestSessionProvider } from "../lib/session.ts";
 import { getAnnotation } from "../mirror/queries.ts";
@@ -51,6 +52,118 @@ function mockGlobalFetch(responses: Map<string, Response>) {
 function restoreFetch() {
   globalThis.fetch = originalFetch;
 }
+
+Deno.test("GET /api/bookmarks/export requires authentication", async () => {
+  const response = await handler(
+    new Request("https://kipclip.com/api/bookmarks/export"),
+  );
+  assertEquals(response.status, 401);
+});
+
+Deno.test("GET /api/bookmarks/export downloads all pages as importable HTML", async () => {
+  const createdAt = "2026-12-01T10:00:00.000Z";
+  const subject = "https://example.com/?a=1&b=2";
+  const title = 'Café & "notes" <script>\r\nSecond line';
+  const tags = ["Research & writing", "café"];
+  const first = {
+    uri: "at://did:plc:test123/community.lexicon.bookmarks.bookmark/first",
+    value: { subject, tags, createdAt },
+  };
+  const last = {
+    uri: "at://did:plc:test123/community.lexicon.bookmarks.bookmark/last",
+    value: { subject: "https://example.com/last", createdAt },
+  };
+  const unsafe = {
+    uri: "at://did:plc:test123/community.lexicon.bookmarks.bookmark/unsafe",
+    value: { subject: "javascript:alert(1)", createdAt },
+  };
+
+  setTestSessionProvider(() =>
+    Promise.resolve(createMockSessionResult({
+      pdsResponses: new Map([
+        [
+          "cursor=next",
+          createPdsResponse({ records: [last, unsafe] }),
+        ],
+        [
+          "collection=community.lexicon.bookmarks.bookmark",
+          createPdsResponse({ records: [first], cursor: "next" }),
+        ],
+        [
+          "collection=com.kipclip.annotation",
+          createPdsResponse({
+            records: [{
+              uri: "at://did:plc:test123/com.kipclip.annotation/first",
+              value: { subject: first.uri, title },
+            }],
+          }),
+        ],
+      ]),
+    }))
+  );
+
+  try {
+    const response = await handler(
+      new Request("https://kipclip.com/api/bookmarks/export"),
+    );
+    assertEquals(response.status, 200);
+    assertEquals(response.headers.get("cache-control"), "private, no-store");
+    assertEquals(
+      response.headers.get("content-disposition"),
+      'attachment; filename="kipclip-bookmarks.html"',
+    );
+    const html = await response.text();
+    assertEquals(html.includes("<script>"), false);
+    assertEquals(html.includes("javascript:"), false);
+    assertEquals(html.includes("\r"), false);
+    assertEquals(parseBookmarkFile(html), {
+      format: "netscape",
+      bookmarks: [
+        { url: subject, title, createdAt, tags },
+        {
+          url: last.value.subject,
+          title: last.value.subject,
+          createdAt,
+          tags: [],
+        },
+      ],
+    });
+  } finally {
+    setTestSessionProvider(null);
+  }
+});
+
+Deno.test("GET /api/bookmarks/export refuses incomplete PDS reads", async () => {
+  for (
+    const failedPage of ["cursor=next", "collection=com.kipclip.annotation"]
+  ) {
+    const pdsResponses = new Map([
+      ["cursor=next", createPdsResponse({ records: [] })],
+      [
+        "collection=community.lexicon.bookmarks.bookmark",
+        createPdsResponse({ records: [], cursor: "next" }),
+      ],
+      [
+        "collection=com.kipclip.annotation",
+        createPdsResponse({ records: [] }),
+      ],
+    ]);
+    pdsResponses.set(failedPage, new Response(null, { status: 503 }));
+    setTestSessionProvider(() =>
+      Promise.resolve(createMockSessionResult({ pdsResponses }))
+    );
+
+    try {
+      const response = await handler(
+        new Request("https://kipclip.com/api/bookmarks/export"),
+      );
+      assertEquals(response.status, 502);
+      assertEquals(response.headers.has("content-disposition"), false);
+    } finally {
+      setTestSessionProvider(null);
+    }
+  }
+});
 
 Deno.test({
   name: "POST /api/bookmarks - creates bookmark with enriched metadata",

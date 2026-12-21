@@ -227,9 +227,11 @@ export async function listOnePage(
 export async function listAllRecords(
   oauthSession: any,
   collection: string,
+  { requireComplete = false }: { requireComplete?: boolean } = {},
 ): Promise<any[]> {
   const all: any[] = [];
   let cursor: string | undefined;
+  const seenCursors = new Set<string>();
 
   do {
     const params = new URLSearchParams({
@@ -243,11 +245,25 @@ export async function listAllRecords(
       "GET",
       `${oauthSession.pdsUrl}/xrpc/com.atproto.repo.listRecords?${params}`,
     );
-    if (!res.ok) break;
+    if (!res.ok) {
+      if (requireComplete) {
+        throw new Error(`Could not list ${collection}: HTTP ${res.status}`);
+      }
+      break;
+    }
 
     const data = await res.json();
+    if (requireComplete && !Array.isArray(data.records)) {
+      throw new Error(`Invalid records response for ${collection}`);
+    }
     all.push(...(data.records || []));
     cursor = data.cursor;
+    if (requireComplete && cursor !== undefined) {
+      if (typeof cursor !== "string" || seenCursors.has(cursor)) {
+        throw new Error(`Invalid pagination for ${collection}`);
+      }
+      seenCursors.add(cursor);
+    }
   } while (cursor);
 
   return all;

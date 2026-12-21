@@ -43,9 +43,12 @@ export function mapBookmarkRecord(
  */
 export async function fetchAnnotationMap(
   oauthSession: any,
+  { requireComplete = false }: { requireComplete?: boolean } = {},
 ): Promise<{ map: Map<string, AnnotationRecord>; ok: boolean }> {
   try {
-    const records = await listAllRecords(oauthSession, ANNOTATION_COLLECTION);
+    const records = await listAllRecords(oauthSession, ANNOTATION_COLLECTION, {
+      requireComplete,
+    });
     const map = new Map<string, AnnotationRecord>();
     for (const record of records) {
       const rkey = extractRkey(record.uri);
@@ -54,7 +57,8 @@ export async function fetchAnnotationMap(
       }
     }
     return { map, ok: true };
-  } catch {
+  } catch (error) {
+    if (requireComplete) throw error;
     return { map: new Map(), ok: false };
   }
 }
