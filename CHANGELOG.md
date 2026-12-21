@@ -4,6 +4,14 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-21
+
+### Added
+
+- Set an optional title when adding or saving a bookmark. Leave the field blank
+  to use the page title. Thanks to the
+  [UserInput reporter][bookmark-title-request] for suggesting this.
+
 ## [0.32.4] - 2026-12-18
 
 ### Fixed
@@ -1824,7 +1832,9 @@ timeout can also lead to a retry.
 - Responsive mobile and desktop layouts
 - Kip logo and "Find it, Kip it" tagline
 
-[Unreleased]: https://github.com/tijs/kipclip-appview/compare/v0.28.5...HEAD
+[bookmark-title-request]: https://userinput.app/d/did:plc:s2r4edvmb4vcyfpnqlnktn4w/3n4no6x3dht2c?lang=en
+[Unreleased]: https://github.com/tijs/kipclip-appview/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/tijs/kipclip-appview/compare/v0.32.4...v0.33.0
 [0.28.5]: https://github.com/tijs/kipclip-appview/compare/v0.28.4...v0.28.5
 [0.28.4]: https://github.com/tijs/kipclip-appview/compare/v0.28.3...v0.28.4
 [0.28.3]: https://github.com/tijs/kipclip-appview/compare/v0.28.2...v0.28.3
