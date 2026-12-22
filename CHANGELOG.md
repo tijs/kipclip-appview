@@ -4,6 +4,13 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.35.2] - 2026-12-22
+
+### Changed
+
+- Tap the magnifying glass beside **Tags** to search your tags. On mobile, the
+  tag bar fits on one row when search is closed.
+
 ## [0.35.1] - 2026-12-22
 
 ### Fixed
@@ -1858,7 +1865,8 @@ timeout can also lead to a retry.
 [bookmark-title-request]: https://userinput.app/d/did:plc:s2r4edvmb4vcyfpnqlnktn4w/3n4no6x3dht2c?lang=en
 [bookmark-export-request]: https://userinput.app/d/did:plc:vlmbdapcpzahakiunldrzeji/3mrsavbgrco22?lang=en
 [tag-exclusion-request]: https://userinput.app/d/did:plc:2atpw7zrdrdptzqo7jw63rzv/3mpeuqp7lbd26?lang=en
-[Unreleased]: https://github.com/tijs/kipclip-appview/compare/v0.35.1...HEAD
+[Unreleased]: https://github.com/tijs/kipclip-appview/compare/v0.35.2...HEAD
+[0.35.2]: https://github.com/tijs/kipclip-appview/compare/v0.35.1...v0.35.2
 [0.35.1]: https://github.com/tijs/kipclip-appview/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/tijs/kipclip-appview/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/tijs/kipclip-appview/compare/v0.33.0...v0.34.0
