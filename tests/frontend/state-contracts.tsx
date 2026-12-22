@@ -136,7 +136,7 @@ Deno.test("bookmark search combines exclusions with text and included tags", asy
     })[0];
     await act(async () => {
       search.props.onChange({
-        target: { value: 'YouTube -tag:"animated short"' },
+        target: { value: "YouTube -tag:“ANIMATED SHORT”" },
       });
       await new Promise((resolve) => setTimeout(resolve, 175));
     });
@@ -145,7 +145,7 @@ Deno.test("bookmark search combines exclusions with text and included tags", asy
     await act(() => view.api.toggleTag("Video"));
     assertEquals(
       view.api.bookmarkSearchQuery,
-      'tag:video YouTube -tag:"animated short"',
+      "tag:video YouTube -tag:“ANIMATED SHORT”",
     );
     assertEquals(results(), ["youtube-tutorial"]);
 

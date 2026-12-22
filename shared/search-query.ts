@@ -7,7 +7,10 @@ export interface ParsedQuery {
 const TAG_PREFIX = /^-?tag:/i;
 
 function tokenizeQuery(raw: string): string[] {
-  return raw.match(/(?:[^\s"]|"[^"]*(?:"|$))+/g) ?? [];
+  // Mobile keyboards can insert smart quotes. Keep those paired in tag
+  // modifiers while preserving curly punctuation in regular search text.
+  return raw.match(/-?tag:[“”][^"”]*(?:["”]|$)|(?:[^\s"]|"[^"]*(?:"|$))+/gi) ??
+    [];
 }
 
 function unquote(token: string): string {
@@ -24,11 +27,14 @@ function tagFilterAt(tokens: string[], start: number, known: Set<string>) {
   if (!prefix) return;
 
   const rawValue = token.slice(prefix.length);
-  let value = unquote(rawValue).toLowerCase();
+  const smartQuoted = /^[“”]/.test(rawValue);
+  let value =
+    (smartQuoted ? rawValue.slice(1).replace(/["”]$/, "") : unquote(rawValue))
+      .toLowerCase();
   if (!value) return;
 
   let end = start;
-  if (!rawValue.startsWith('"')) {
+  if (!smartQuoted && !rawValue.startsWith('"')) {
     let candidate = value;
     for (let i = start + 1; i < tokens.length; i++) {
       if (TAG_PREFIX.test(tokens[i])) break;

@@ -173,6 +173,26 @@ Deno.test("parseSearchQuery stops a tag at another modifier", () => {
   );
 });
 
+Deno.test("smart quotes and capitalization work in tag modifiers", () => {
+  for (const query of ['Nano -tag:"ai"', 'Nano -tag:"AI"', "Nano -TAG:“AI”"]) {
+    assertEquals(parseSearchQuery(query), {
+      tags: [],
+      excludedTags: ["ai"],
+      text: "Nano",
+    });
+  }
+  const query = "tag:“Animated Short” -tag:“Music Video” “Nano Banana”";
+  assertEquals(parseSearchQuery(query), {
+    tags: ["animated short"],
+    excludedTags: ["music video"],
+    text: "“Nano Banana”",
+  });
+  assertEquals(
+    toggleTagInQuery(query, "MUSIC VIDEO", [], true),
+    "tag:“Animated Short” “Nano Banana”",
+  );
+});
+
 Deno.test("toggleTagInQuery preserves quotes and removes duplicate exclusions", () => {
   const query = 'tag:video -tag:"animated short" -TAG:Animated Short YouTube';
   const known = ["Animated Short"];
