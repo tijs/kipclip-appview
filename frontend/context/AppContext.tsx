@@ -248,7 +248,7 @@ interface AppContextValue extends AppState {
   refreshData: (toastId?: string | number) => Promise<void>;
 
   // Filter actions
-  toggleTag: (tagValue: string) => void;
+  toggleTag: (tagValue: string, excluded?: boolean) => void;
   clearFilters: () => void;
 
   // Supporter actions
@@ -852,14 +852,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   // Filter actions
-  function toggleTag(tagValue: string) {
-    trackTagUsage(tagValue);
-    setBookmarkSearchQuery(
+  function toggleTag(tagValue: string, excluded = false) {
+    if (!excluded) trackTagUsage(tagValue);
+    setBookmarkSearchQuery((query) =>
       toggleTagInQuery(
-        bookmarkSearchQuery,
+        query,
         tagValue,
         tags.map((t) => t.value),
-      ),
+        excluded,
+      )
     );
   }
 
@@ -890,7 +891,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Computed values
   const filteredBookmarks = useMemo(() => {
     perf.start("tagFilter");
-    let result = filterByTags(bookmarks, selectedTags, tagIndex);
+    let result = filterByTags(
+      bookmarks,
+      selectedTags,
+      tagIndex,
+      parsedQuery.excludedTags,
+    );
 
     if (parsedQuery.text.trim()) {
       result = result.filter((b) => matchesSearch(b, parsedQuery.text));
@@ -905,7 +911,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return [...result].sort((a, b) =>
       (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
     );
-  }, [bookmarks, tagIndex, selectedTags, parsedQuery.text]);
+  }, [bookmarks, tagIndex, selectedTags, parsedQuery]);
 
   const readingListBookmarks = useMemo(() => {
     const rlLower = preferences.readingListTag.toLowerCase();

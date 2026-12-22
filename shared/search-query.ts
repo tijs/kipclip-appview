@@ -1,40 +1,46 @@
-/**
- * Pure functions for parsing and manipulating search queries with tag: syntax.
- * No React dependencies — used by both AppContext and tests.
- */
-
 export interface ParsedQuery {
   tags: string[];
+  excludedTags: string[];
   text: string;
 }
 
-/**
- * Parse a search query string, extracting `tag:xxx` tokens.
- * - Case-insensitive prefix (`TAG:`, `Tag:`, `tag:` all work)
- * - Tag values are lowercased and deduplicated
- * - Quotes keep multi-word tags together: `tag:"animated short"`
- * - Known tags allow unquoted multi-word input: `tag:animated short`
- * - `tag:` with no value is treated as literal text
- * - Remaining non-tag tokens are joined as free text
- */
-function tokenizeQuery(raw: string): string[] {
-  const tokens: string[] = [];
-  let token = "";
-  let quoted = false;
+const TAG_PREFIX = /^-?tag:/i;
 
-  for (const char of raw) {
-    if (char === '"') {
-      quoted = !quoted;
-    } else if (/\s/.test(char) && !quoted) {
-      if (token) tokens.push(token);
-      token = "";
-    } else {
-      token += char;
+function tokenizeQuery(raw: string): string[] {
+  return raw.match(/(?:[^\s"]|"[^"]*(?:"|$))+/g) ?? [];
+}
+
+function unquote(token: string): string {
+  return token.replaceAll('"', "");
+}
+
+/**
+ * Read tag: or -tag: with a quoted value or the longest known unquoted tag.
+ * A new modifier always ends the preceding tag.
+ */
+function tagFilterAt(tokens: string[], start: number, known: Set<string>) {
+  const token = tokens[start];
+  const prefix = token.match(TAG_PREFIX)?.[0];
+  if (!prefix) return;
+
+  const rawValue = token.slice(prefix.length);
+  let value = unquote(rawValue).toLowerCase();
+  if (!value) return;
+
+  let end = start;
+  if (!rawValue.startsWith('"')) {
+    let candidate = value;
+    for (let i = start + 1; i < tokens.length; i++) {
+      if (TAG_PREFIX.test(tokens[i])) break;
+      candidate += ` ${unquote(tokens[i]).toLowerCase()}`;
+      if (known.has(candidate)) {
+        value = candidate;
+        end = i;
+      }
     }
   }
 
-  if (token) tokens.push(token);
-  return tokens;
+  return { value, end, excluded: prefix.startsWith("-") };
 }
 
 export function parseSearchQuery(
@@ -42,78 +48,53 @@ export function parseSearchQuery(
   knownTags: string[] = [],
 ): ParsedQuery {
   const tokens = tokenizeQuery(raw);
-  const tags: string[] = [];
+  const tags = new Set<string>();
+  const excludedTags = new Set<string>();
   const textParts: string[] = [];
-  const seen = new Set<string>();
-  const known = new Set(knownTags.map((t) => t.toLowerCase()));
+  const known = new Set(knownTags.map((tag) => tag.toLowerCase()));
 
   for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token.toLowerCase().startsWith("tag:") && token.length > 4) {
-      let value = token.slice(4).toLowerCase();
-      let end = i;
-      let candidate = value;
-
-      for (let j = i + 1; j < tokens.length; j++) {
-        if (tokens[j].toLowerCase().startsWith("tag:")) break;
-        candidate += ` ${tokens[j].toLowerCase()}`;
-        if (known.has(candidate)) {
-          value = candidate;
-          end = j;
-        }
-      }
-
-      i = end;
-      if (!seen.has(value)) {
-        seen.add(value);
-        tags.push(value);
-      }
+    const filter = tagFilterAt(tokens, i, known);
+    if (filter) {
+      (filter.excluded ? excludedTags : tags).add(filter.value);
+      i = filter.end;
     } else {
-      textParts.push(token);
+      textParts.push(unquote(tokens[i]));
     }
   }
 
-  return { tags, text: textParts.join(" ") };
+  return {
+    tags: [...tags],
+    excludedTags: [...excludedTags],
+    text: textParts.filter(Boolean).join(" "),
+  };
 }
 
-/**
- * Toggle a tag in a query string.
- * - If the tag is present, removes it
- * - If absent, prepends `tag:tagname` at the start
- * - Multi-word tags are quoted
- * - Case-insensitive matching for removal
- */
 export function toggleTagInQuery(
   query: string,
   tag: string,
   knownTags: string[] = [],
+  excluded = false,
 ): string {
   const tagLower = tag.toLowerCase();
   const tokens = tokenizeQuery(query);
   const known = new Set([...knownTags, tag].map((t) => t.toLowerCase()));
+  const remaining: string[] = [];
+  let removed = false;
 
   for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (!token.toLowerCase().startsWith("tag:") || token.length <= 4) continue;
-
-    let value = token.slice(4).toLowerCase();
-    let end = i;
-    let candidate = value;
-
-    for (let j = i + 1; j < tokens.length; j++) {
-      if (tokens[j].toLowerCase().startsWith("tag:")) break;
-      candidate += ` ${tokens[j].toLowerCase()}`;
-      if (known.has(candidate)) {
-        value = candidate;
-        end = j;
-      }
+    const filter = tagFilterAt(tokens, i, known);
+    if (filter?.value === tagLower && filter.excluded === excluded) {
+      removed = true;
+    } else {
+      remaining.push(...tokens.slice(i, (filter?.end ?? i) + 1));
     }
-
-    if (value === tagLower) {
-      return tokens.filter((_, idx) => idx < i || idx > end).join(" ");
-    }
+    i = filter?.end ?? i;
   }
 
-  const prefix = /\s/.test(tagLower) ? `tag:"${tagLower}"` : `tag:${tagLower}`;
-  return query.trim().length > 0 ? `${prefix} ${query.trim()}` : prefix;
+  if (removed) return remaining.join(" ");
+
+  const prefix = excluded ? "-tag:" : "tag:";
+  const value = /\s/.test(tagLower) ? `"${tagLower}"` : tagLower;
+  return `${prefix}${value} ${query.trim()}`.trimEnd();
 }

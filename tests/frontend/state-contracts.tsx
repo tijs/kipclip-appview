@@ -10,6 +10,7 @@ import { SwipeableRow } from "../../frontend/components/SwipeableRow.tsx";
 import { ImportBookmarks } from "../../frontend/components/ImportBookmarks.tsx";
 import { EditTag } from "../../frontend/components/EditTag.tsx";
 import { Settings } from "../../frontend/components/Settings.tsx";
+import { BookmarkList } from "../../frontend/components/BookmarkList.tsx";
 import { toast } from "sonner";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -111,6 +112,54 @@ const initial = (bookmarks: EnrichedBookmark[] = []) =>
     isSupporter: false,
   });
 const tick = () => new Promise((r) => setTimeout(r, 120));
+
+Deno.test("bookmark search combines exclusions with text and included tags", async () => {
+  const view = await mount(
+    (url) =>
+      Promise.resolve(
+        url.startsWith("/api/initial-data")
+          ? initial([
+            { ...bookmark("youtube-short"), tags: ["Video", "Animated Short"] },
+            { ...bookmark("youtube-tutorial"), tags: ["Video"] },
+            bookmark("youtube-untagged"),
+            { ...bookmark("vimeo-tutorial"), tags: ["Video"] },
+          ])
+          : Response.json({ tags: [] }),
+      ),
+    React.createElement(BookmarkList),
+  );
+  const results = () => view.api.filteredBookmarks.map((b) => b.cid);
+  try {
+    await act(() => view.api.loadInitialData());
+    const search = view.root.root.findAllByProps({
+      "aria-label": "Search bookmarks",
+    })[0];
+    await act(async () => {
+      search.props.onChange({
+        target: { value: 'YouTube -tag:"animated short"' },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 175));
+    });
+    assertEquals(results(), ["youtube-tutorial", "youtube-untagged"]);
+
+    await act(() => view.api.toggleTag("Video"));
+    assertEquals(
+      view.api.bookmarkSearchQuery,
+      'tag:video YouTube -tag:"animated short"',
+    );
+    assertEquals(results(), ["youtube-tutorial"]);
+
+    const exclusion = view.root.root.findByProps({
+      "aria-label": "Remove exclusion for animated short",
+      type: "button",
+    });
+    await act(() => exclusion.props.onClick());
+    assertEquals(results(), ["youtube-short", "youtube-tutorial"]);
+    assertEquals(view.api.bookmarkSearchQuery, "tag:video YouTube");
+  } finally {
+    await view.close();
+  }
+});
 
 Deno.test("provider refresh callers wait for a trailing snapshot and new state", async () => {
   const first = deferred<Response>(), second = deferred<Response>();

@@ -39,6 +39,7 @@ interface TagProps {
   shape?: Shape;
   size?: Size;
   removable?: boolean;
+  "aria-label"?: string;
   onClick?: (e: MouseEvent) => void;
   className?: string;
 }
@@ -90,6 +91,7 @@ export function Tag({
   shape = "pill",
   size = "sm",
   removable = false,
+  "aria-label": ariaLabel,
   onClick,
   className,
 }: TagProps) {
@@ -111,7 +113,12 @@ export function Tag({
 
   if (onClick) {
     return (
-      <button type="button" className={cls} onClick={onClick}>
+      <button
+        type="button"
+        className={cls}
+        onClick={onClick}
+        aria-label={ariaLabel}
+      >
         {content}
       </button>
     );

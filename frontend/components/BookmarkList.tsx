@@ -70,6 +70,54 @@ function findOrphanedTags(
   return allTags.filter((t) => candidates.has(t.value));
 }
 
+function BookmarkSearchField({
+  value,
+  onChange,
+  autoFocus,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  autoFocus?: boolean;
+}) {
+  return (
+    <div className="relative min-w-0 flex-1">
+      <input
+        type="text"
+        placeholder="Search bookmarks..."
+        aria-label="Search bookmarks"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoFocus={autoFocus}
+        className="w-full rounded-lg border border-gray-300 py-2 pl-3 pr-11 outline-none transition focus:border-transparent focus:ring-2 focus:ring-coral md:pl-4"
+      />
+      <details
+        className="absolute inset-y-0 right-0 open:z-10"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") event.currentTarget.open = false;
+        }}
+      >
+        <summary
+          aria-label="Search help"
+          title="Search help"
+          className="flex h-full w-11 cursor-pointer list-none items-center justify-center rounded-r-lg text-gray-500 hover:text-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden"
+        >
+          <span
+            aria-hidden="true"
+            className="flex h-4 w-4 items-center justify-center rounded-full border border-current text-xs font-medium"
+          >
+            ?
+          </span>
+        </summary>
+        <p className="absolute right-0 top-full mt-1 w-max max-w-[min(18rem,calc(100vw-5rem))] rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 shadow-sm">
+          <code>youtube -tag:"Animated Short"</code>
+          <br />
+          Finds YouTube bookmarks and hides those tagged Animated Short.
+        </p>
+      </details>
+    </div>
+  );
+}
+
 export function BookmarkList() {
   const {
     bookmarks: allBookmarks,
@@ -154,10 +202,16 @@ export function BookmarkList() {
       .filter(
         (t) =>
           t.value.toLowerCase().includes(text) &&
-          !selectedTags.has(t.value.toLowerCase()),
+          !selectedTags.has(t.value.toLowerCase()) &&
+          !parsedQuery.excludedTags.includes(t.value.toLowerCase()),
       )
       .slice(0, 8);
-  }, [parsedQuery.text, availableTags, selectedTags]);
+  }, [parsedQuery, availableTags, selectedTags]);
+
+  const hasTagFilters = selectedTags.size > 0 ||
+    parsedQuery.excludedTags.length > 0;
+  const hasSearch = bookmarkSearchQuery.trim().length > 0;
+  const hasNoMatches = hasSearch && totalBookmarks > 0;
 
   // Orphaned tags prompt
   const [orphanedTags, setOrphanedTags] = useState<EnrichedTag[]>([]);
@@ -514,12 +568,9 @@ export function BookmarkList() {
                 />
               </svg>
             </button>
-            <input
-              type="text"
-              placeholder="Search bookmarks..."
+            <BookmarkSearchField
               value={localSearchQuery}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              className="flex-1 px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-coral focus:border-transparent outline-none transition"
+              onChange={handleSearchChange}
             />
           </div>
         </div>
@@ -529,12 +580,9 @@ export function BookmarkList() {
           {mobileSearchOpen
             ? (
               <div className="flex items-center gap-2 mb-2">
-                <input
-                  type="text"
-                  placeholder="Search bookmarks..."
+                <BookmarkSearchField
                   value={localSearchQuery}
-                  onChange={(e) => handleSearchChange(e.target.value)}
-                  className="flex-1 px-3 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-coral focus:border-transparent outline-none"
+                  onChange={handleSearchChange}
                   autoFocus
                 />
                 <button
@@ -649,7 +697,7 @@ export function BookmarkList() {
               </div>
             )}
           <p className="text-sm text-gray-500">
-            {bookmarkSearchQuery.trim()
+            {hasSearch
               ? `${bookmarks.length} of ${totalBookmarks}`
               : bookmarks.length}{" "}
             {bookmarks.length === 1 ? "bookmark" : "bookmarks"}
@@ -658,7 +706,7 @@ export function BookmarkList() {
       </div>
 
       {/* Active tag filters and matching tag suggestions */}
-      {(selectedTags.size > 0 || matchingTags.length > 0) && (
+      {(hasTagFilters || matchingTags.length > 0) && (
         <div className="mb-4 flex flex-wrap gap-2 items-center">
           {selectedTags.size > 0 && (
             <>
@@ -677,11 +725,21 @@ export function BookmarkList() {
                 ))}
             </>
           )}
+          {parsedQuery.excludedTags.map((tag) => (
+            <Tag
+              key={`excluded:${tag}`}
+              variant="selected"
+              shape="row"
+              removable
+              aria-label={`Remove exclusion for ${tag}`}
+              onClick={() => toggleTag(tag, true)}
+            >
+              Exclude {tag}
+            </Tag>
+          ))}
           {matchingTags.length > 0 && (
             <>
-              {selectedTags.size > 0 && (
-                <span className="text-gray-300 mx-1">|</span>
-              )}
+              {hasTagFilters && <span className="text-gray-300 mx-1">|</span>}
               {matchingTags.map((tag) => (
                 <Tag
                   key={tag.uri}
@@ -704,14 +762,30 @@ export function BookmarkList() {
               <span className="text-6xl">📚</span>
             </div>
             <h3 className="text-xl font-semibold text-gray-700 mb-2">
-              No bookmarks yet
+              {hasNoMatches ? "No matching bookmarks" : "No bookmarks yet"}
             </h3>
-            <p className="text-gray-500 mb-6">
-              Start collecting your favorite links!
-            </p>
-            <Button type="button" onClick={() => setShowAddModal(true)}>
-              Add Your First Bookmark
-            </Button>
+            {hasNoMatches
+              ? (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    clearTimeout(searchTimerRef.current);
+                    setBookmarkSearchQuery("");
+                  }}
+                >
+                  Clear search
+                </Button>
+              )
+              : (
+                <>
+                  <p className="text-gray-500 mb-6">
+                    Start collecting your favorite links!
+                  </p>
+                  <Button type="button" onClick={() => setShowAddModal(true)}>
+                    Add Your First Bookmark
+                  </Button>
+                </>
+              )}
           </div>
         )
         : (

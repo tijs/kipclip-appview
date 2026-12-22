@@ -22,19 +22,22 @@ export function buildTagIndex(
 
 /**
  * Filter bookmarks by selected tags (case-insensitive, AND logic).
- * A bookmark must have ALL selected tags to be included.
+ * A bookmark must have all selected tags and none of the excluded tags.
  */
 export function filterByTags(
   bookmarks: EnrichedBookmark[],
   selectedTags: Set<string>,
   tagIndex: Map<string, Set<string>>,
+  excludedTags: readonly string[] = [],
 ): EnrichedBookmark[] {
-  if (selectedTags.size === 0) return bookmarks;
+  if (selectedTags.size === 0 && excludedTags.length === 0) return bookmarks;
 
   const selectedLower = [...selectedTags].map((t) => t.toLowerCase());
+  const excludedLower = excludedTags.map((t) => t.toLowerCase());
   return bookmarks.filter((b) => {
     const tags = tagIndex.get(b.uri);
-    return tags !== undefined && selectedLower.every((t) => tags.has(t));
+    return selectedLower.every((t) => tags?.has(t)) &&
+      !excludedLower.some((t) => tags?.has(t));
   });
 }
 
