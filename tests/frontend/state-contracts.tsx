@@ -11,6 +11,7 @@ import { ImportBookmarks } from "../../frontend/components/ImportBookmarks.tsx";
 import { EditTag } from "../../frontend/components/EditTag.tsx";
 import { Settings } from "../../frontend/components/Settings.tsx";
 import { BookmarkList } from "../../frontend/components/BookmarkList.tsx";
+import { TagSidebar } from "../../frontend/components/TagSidebar.tsx";
 import { toast } from "sonner";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -112,6 +113,52 @@ const initial = (bookmarks: EnrichedBookmark[] = []) =>
     isSupporter: false,
   });
 const tick = () => new Promise((r) => setTimeout(r, 120));
+
+Deno.test("tag search opens on demand and closing preserves bookmark filters", async () => {
+  const view = await mount(
+    () => Promise.resolve(Response.json({ tags: [] })),
+    React.createElement(TagSidebar),
+  );
+  const fields = () => view.root.root.findAllByProps({ type: "search" });
+  let focused = false;
+  const trigger = { focus: () => focused = true };
+  try {
+    await act(() => {
+      for (const value of ["AI", "images"]) {
+        view.api.addTag({
+          uri: `at://did:plc:test/com.kipclip.tag/${value}`,
+          cid: value,
+          value,
+          createdAt: "2026-01-01T00:00:00Z",
+        });
+      }
+      view.api.setBookmarkSearchQuery("tag:images Nano");
+    });
+    assertEquals(fields().length, 0);
+    for (const layout of [0, 1]) {
+      const button =
+        view.root.root.findAllByProps({ title: "Search tags" })[layout];
+      await act(() => button.props.onClick({ currentTarget: trigger }));
+      const input = fields()[layout];
+      assertEquals(input.props.value, "");
+      assertEquals(input.props.autoFocus, true);
+      await act(() => input.props.onChange({ target: { value: "ai" } }));
+      const items = view.root.root.findAllByType("li");
+      assertEquals(items.length, 2);
+      assertEquals(items[layout].findByType("span").children, ["AI"]);
+      focused = false;
+      await act(() => {
+        if (layout === 0) button.props.onClick({ currentTarget: trigger });
+        else input.props.onKeyDown({ key: "Escape", preventDefault() {} });
+      });
+      assertEquals(focused, true);
+      assertEquals(fields().length, 0);
+      assertEquals(view.api.bookmarkSearchQuery, "tag:images Nano");
+    }
+  } finally {
+    await view.close();
+  }
+});
 
 Deno.test("bookmark search combines exclusions with text and included tags", async () => {
   const view = await mount(

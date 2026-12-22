@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AddTag } from "./AddTag.tsx";
 import { EditTag } from "./EditTag.tsx";
@@ -27,9 +27,13 @@ export function TagSidebar() {
   const [editingTag, setEditingTag] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  // null collapses the field, while an empty string shows all tags.
+  const [searchQuery, setSearchQuery] = useState<string | null>(null);
+  const searchTrigger = useRef<HTMLButtonElement | null>(null);
+  const searchOpen = searchQuery !== null && tags.length > 0;
+  const searchLabel = searchOpen ? "Close tag search" : "Search tags";
 
-  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const trimmedQuery = (searchQuery ?? "").trim().toLowerCase();
   const isSearching = trimmedQuery.length > 0;
 
   const filteredTags = useMemo(() => {
@@ -100,6 +104,60 @@ export function TagSidebar() {
     const encodedTags = encodeTagsForUrl(originalCaseTags);
     globalThis.location.href = `/share/${session.did}/${encodedTags}`;
   }
+
+  function closeSearch() {
+    setSearchQuery(null);
+    searchTrigger.current?.focus();
+  }
+
+  const searchToggle = tags.length > 0 && (
+    <button
+      type="button"
+      aria-label={searchLabel}
+      title={searchLabel}
+      aria-expanded={searchOpen}
+      className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-800 md:h-8 md:w-8"
+      onClick={(event) => {
+        searchTrigger.current = event.currentTarget;
+        if (searchOpen) closeSearch();
+        else setSearchQuery("");
+      }}
+    >
+      <svg
+        aria-hidden="true"
+        className="w-5 h-5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        viewBox="0 0 24 24"
+      >
+        <path
+          d={searchOpen
+            ? "M6 6l12 12M6 18L18 6"
+            : "M21 21l-5-5M18 10.5a7.5 7.5 0 11-15 0 7.5 7.5 0 0115 0z"}
+        />
+      </svg>
+    </button>
+  );
+
+  const searchField = searchOpen && (
+    <input
+      type="search"
+      autoFocus
+      value={searchQuery}
+      onChange={(event) => setSearchQuery(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closeSearch();
+        }
+      }}
+      placeholder="Search tags"
+      aria-label="Search tags"
+      className="w-full min-w-0 bg-transparent border-0 border-b border-gray-300 focus:border-coral outline-none py-1.5 text-base md:text-sm placeholder-gray-400"
+    />
+  );
 
   // Shared tag item renderer
   function renderTag(tag: any) {
@@ -218,98 +276,77 @@ export function TagSidebar() {
         style={{ backgroundColor: "var(--sidebar-bg)" }}
         className="md:hidden w-full sticky top-0 z-10 border-b border-gray-200"
       >
-        {/* Tag scroll row */}
-        <div className="flex items-center gap-2 px-3 py-2 overflow-x-auto tag-scroll-fade">
-          <h2 className="text-sm font-bold text-gray-800 flex-shrink-0">
-            Tags
-            <span className="font-normal text-gray-500 ml-1">
-              ({tags.length})
-            </span>
-          </h2>
-          {error
-            ? (
-              <div className="flex-1 text-xs text-red-600 flex-shrink-0">
-                {error}
-              </div>
-            )
-            : tags.length === 0
-            ? (
-              <div className="flex-1 text-xs text-gray-500 flex-shrink-0">
-                No tags yet
-              </div>
-            )
-            : isSearching && filteredTags.length === 0
-            ? (
-              <div className="flex-1 text-xs text-gray-500 flex-shrink-0">
-                No matches
-              </div>
-            )
-            : (
-              <ul className="flex gap-2 flex-shrink-0 items-center">
-                {!isSearching && recentTagObjects.map(renderTag)}
-                {!isSearching && recentTagObjects.length > 0 &&
-                  restTags.length > 0 && (
-                  <li
-                    aria-hidden="true"
-                    className="border-l border-gray-300 h-6 mx-1 flex-shrink-0"
-                  />
-                )}
-                {restTags.map(renderTag)}
-              </ul>
-            )}
-          <button
-            type="button"
-            onClick={() => setShowAddModal(true)}
-            className="flex-shrink-0 ml-auto p-1.5 hover:bg-gray-100 rounded-lg transition text-gray-600 min-w-[44px] min-h-[44px] flex items-center justify-center"
-            title="Create tag"
-          >
-            <svg
-              className="w-5 h-5"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M12 4v16m8-8H4"
-              />
-            </svg>
-          </button>
-        </div>
-        {/* Search row */}
-        {tags.length > 0 && (
-          <div className="relative px-3 pb-2">
-            <svg
-              className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"
-              />
-            </svg>
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setSearchQuery("");
-                  (e.target as HTMLInputElement).blur();
-                }
-              }}
-              placeholder="Search tags"
-              aria-label="Search tags"
-              className="w-full bg-transparent border-0 border-b border-gray-300 focus:border-coral outline-none pl-7 pr-1 py-1.5 text-sm placeholder-gray-400"
-            />
+        <div className="flex flex-wrap items-center pl-3 py-2">
+          <div className="flex items-center flex-shrink-0">
+            <h2 className="text-sm font-bold text-gray-800">
+              Tags
+              <span className="font-normal text-gray-500 ml-1">
+                ({tags.length})
+              </span>
+            </h2>
+            {searchToggle}
           </div>
-        )}
+          {searchOpen && (
+            <div className="min-w-0 flex-1 pr-3">{searchField}</div>
+          )}
+          <div
+            className={`flex items-center gap-2 overflow-x-auto tag-scroll-fade pr-8 ${
+              searchOpen ? "w-full" : "min-w-0 flex-1"
+            }`}
+          >
+            {error
+              ? (
+                <div className="flex-1 text-xs text-red-600 flex-shrink-0">
+                  {error}
+                </div>
+              )
+              : tags.length === 0
+              ? (
+                <div className="flex-1 text-xs text-gray-500 flex-shrink-0">
+                  No tags yet
+                </div>
+              )
+              : isSearching && filteredTags.length === 0
+              ? (
+                <div className="flex-1 text-xs text-gray-500 flex-shrink-0">
+                  No matches
+                </div>
+              )
+              : (
+                <ul className="flex gap-2 flex-shrink-0 items-center">
+                  {!isSearching && recentTagObjects.map(renderTag)}
+                  {!isSearching && recentTagObjects.length > 0 &&
+                    restTags.length > 0 && (
+                    <li
+                      aria-hidden="true"
+                      className="border-l border-gray-300 h-6 mx-1 flex-shrink-0"
+                    />
+                  )}
+                  {restTags.map(renderTag)}
+                </ul>
+              )}
+            <button
+              type="button"
+              onClick={() => setShowAddModal(true)}
+              className="flex-shrink-0 ml-auto p-1.5 hover:bg-gray-100 rounded-lg transition text-gray-600 min-w-[44px] min-h-[44px] flex items-center justify-center"
+              title="Create tag"
+            >
+              <svg
+                className="w-5 h-5"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M12 4v16m8-8H4"
+                />
+              </svg>
+            </button>
+          </div>
+        </div>
         {/* Action row: appears when tags are selected */}
         {selectedTags.size > 0 && (
           <div className="flex items-center gap-2 px-3 py-2 border-t border-gray-100">
@@ -360,12 +397,15 @@ export function TagSidebar() {
         className="hidden md:flex md:flex-col w-64 border-r border-gray-200 px-4 pt-8 pb-4"
       >
         <div className="mb-4">
-          <h2 className="text-2xl font-bold text-gray-800 mb-3">
-            Tags
-            <span className="text-sm font-normal text-gray-500 ml-3">
-              {tags.length} {tags.length === 1 ? "tag" : "tags"}
-            </span>
-          </h2>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-2xl font-bold text-gray-800">
+              Tags
+              <span className="text-sm font-normal text-gray-500 ml-3">
+                {tags.length} {tags.length === 1 ? "tag" : "tags"}
+              </span>
+            </h2>
+            {searchToggle}
+          </div>
           <Button
             type="button"
             variant="primary"
@@ -431,37 +471,7 @@ export function TagSidebar() {
           </div>
         )}
 
-        {tags.length > 0 && (
-          <div className="relative mb-3">
-            <svg
-              className="w-4 h-4 absolute left-1 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"
-              />
-            </svg>
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setSearchQuery("");
-                  (e.target as HTMLInputElement).blur();
-                }
-              }}
-              placeholder="Search tags"
-              aria-label="Search tags"
-              className="w-full bg-transparent border-0 border-b border-gray-300 focus:border-coral outline-none pl-7 pr-1 py-2 text-sm placeholder-gray-400"
-            />
-          </div>
-        )}
+        {searchOpen && <div className="mb-3">{searchField}</div>}
 
         <div className="flex-1 overflow-y-auto overflow-x-hidden">
           {tags.length === 0
@@ -474,7 +484,7 @@ export function TagSidebar() {
             : isSearching && filteredTags.length === 0
             ? (
               <div className="text-center py-6 text-gray-500 text-xs">
-                No tags match "{searchQuery.trim()}"
+                No tags match "{searchQuery?.trim()}"
               </div>
             )
             : (
