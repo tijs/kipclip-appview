@@ -144,6 +144,20 @@ Deno.test("long fields are capped", async () => {
   assertEquals(mail.text.length, 500_000);
 });
 
+Deno.test("stray NULs in newsletter HTML and text preserve the rest of the message", async () => {
+  const raw = encoder.encode(
+    "From: news@example.com\r\nList-Id: news.example.com\r\n" +
+      "Content-Type: text/html; charset=utf-8\r\n\r\n<p>Hello\u0000world</p>",
+  );
+  const mail = await parseMail(raw, "html");
+  assertEquals(mail.html.trim(), "<p>Hello\uFFFDworld</p>");
+  assertEquals(mail.newsletter, true);
+  assertEquals(
+    (await parseMail(rawMail("a\u0000b"), "plain")).text.trim(),
+    "a\uFFFDb",
+  );
+});
+
 Deno.test("unparseable mail is a bounded error", async () => {
   const error = await assertRejects(
     () => parseMail(new Uint8Array([0xff, 0xfe, 0x00]), "x"),

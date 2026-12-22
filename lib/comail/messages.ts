@@ -194,7 +194,10 @@ export async function parseMail(
   if (!from && !parsed.subject && !text && !html) {
     throw new MailError("invalid", "message could not be parsed");
   }
-  if (text.includes("\u0000") || html.includes("\u0000")) {
+  if (
+    !from && !parsed.subject &&
+    (text.includes("\u0000") || html.includes("\u0000"))
+  ) {
     throw new MailError("invalid", "message could not be parsed");
   }
   return {
@@ -205,8 +208,9 @@ export async function parseMail(
       : null,
     date: bounded(parsed.date, 64) || null,
     messageId: bounded(parsed.messageId, 998) || null,
-    text,
-    html,
+    // Replace stray NULs without joining adjacent fragments of a URL.
+    text: text.replaceAll("\u0000", "\uFFFD"),
+    html: html.replaceAll("\u0000", "\uFFFD"),
     newsletter: parsed.headers.some((h) =>
       ["list-id", "list-unsubscribe"].includes(h.key.toLowerCase())
     ),
@@ -233,9 +237,8 @@ export interface ReadMailboxResult {
 /**
  * Read up to `limit` messages within a byte budget and time bound.
  *
- * Invalid records are skipped, a failed message is counted rather than
- * aborting the batch, and the first message that would exceed the budget stops
- * the read.
+ * Skip invalid records and malformed messages. Count retrieval failures
+ * separately so the worker can retain its cursor for transient errors.
  */
 export async function readMailbox(
   reader: MailReader,
@@ -286,8 +289,9 @@ export async function readMailbox(
         messages.push(await parseMail(raw, meta.rkey));
       } catch (error) {
         combined.throwIfAborted();
-        if (error instanceof MailError) failed++;
-        else throw error;
+        if (!(error instanceof MailError)) throw error;
+        if (error.code === "invalid" || error.code === "oversized") skipped++;
+        else failed++;
       }
     }
   } catch (error) {

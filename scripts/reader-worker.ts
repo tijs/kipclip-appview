@@ -147,19 +147,27 @@ async function run(did: string, token: string) {
               args: [did, config.generation, item.rkey],
             })).rows.length
           ) continue;
-          processed.push(item.rkey);
           yield item;
         }
       },
       getBlob: (opts) => (reader as unknown as MailReader).getBlob(opts),
     };
     const result = await readMailbox(source, did, { limit: 4 });
+    if (result.skipped || result.failed || result.truncated) {
+      console.warn("Reader mailbox page", {
+        skipped: result.skipped,
+        failed: result.failed,
+        truncated: result.truncated,
+      });
+    }
     if (result.truncated || result.failed) {
       throw new Error("Incomplete mailbox page");
     }
     cursor = page.cursor && page.cursor !== cursor ? page.cursor : null;
     mails = result.messages.length;
     for (const mail of result.messages) {
+      // Skipped records remain eligible when the mailbox scan wraps around.
+      processed.push(mail.rkey);
       for (
         const article of await newsletterCandidates(mail, config.senders)
       ) {

@@ -448,7 +448,7 @@ Deno.test("scheduled shadow worker resumes a mailbox page, filters senders, neve
       cursors.push(options.cursor ?? "start");
       const ids = options.cursor
         ? ["second"]
-        : ["first", "unapproved", "personal"];
+        : ["malformed", "first", "unapproved", "personal"];
       return Promise.resolve(
         {
           records: ids.map((rkey) => ({
@@ -461,6 +461,11 @@ Deno.test("scheduled shadow worker resumes a mailbox page, filters senders, neve
       );
     };
     SpaceReader.prototype.getBlob = ({ cid }) => {
+      if (cid === "malformed") {
+        return Promise.resolve(
+          { body: new Uint8Array([0xff, 0xfe, 0]) } as any,
+        );
+      }
       blobs++;
       const msg = [
         "From: " + (cid === "unapproved" ? "random" : "news") + "@example.org",
@@ -486,6 +491,14 @@ Deno.test("scheduled shadow worker resumes a mailbox page, filters senders, neve
     assert(await runScheduledBatch());
     assert(await runScheduledBatch());
     assertEquals(cursors, ["start", "next", "start"]);
+    assertEquals(
+      (await db.execute({
+        sql:
+          "SELECT 1 FROM reader_processed WHERE did=? AND message_key='malformed'",
+        args: [account],
+      })).rows.length,
+      0,
+    );
     assertEquals(blobs, 4);
     assertEquals(calls, 2);
     const data = await exportLearningData(db, account);
