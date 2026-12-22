@@ -4,6 +4,14 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-22
+
+### Added
+
+- Hide bookmarks with a tag by adding `-tag:"Animated Short"` to your search.
+  The **?** in the search field shows an example. Thanks to the
+  [UserInput reporter][tag-exclusion-request] for suggesting tag exclusions.
+
 ## [0.34.0] - 2026-12-21
 
 ### Added
@@ -1842,7 +1850,9 @@ timeout can also lead to a retry.
 
 [bookmark-title-request]: https://userinput.app/d/did:plc:s2r4edvmb4vcyfpnqlnktn4w/3n4no6x3dht2c?lang=en
 [bookmark-export-request]: https://userinput.app/d/did:plc:vlmbdapcpzahakiunldrzeji/3mrsavbgrco22?lang=en
-[Unreleased]: https://github.com/tijs/kipclip-appview/compare/v0.34.0...HEAD
+[tag-exclusion-request]: https://userinput.app/d/did:plc:2atpw7zrdrdptzqo7jw63rzv/3mpeuqp7lbd26?lang=en
+[Unreleased]: https://github.com/tijs/kipclip-appview/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/tijs/kipclip-appview/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/tijs/kipclip-appview/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/tijs/kipclip-appview/compare/v0.32.4...v0.33.0
 [0.28.5]: https://github.com/tijs/kipclip-appview/compare/v0.28.4...v0.28.5
