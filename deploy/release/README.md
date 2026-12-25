@@ -18,13 +18,21 @@ git commit -m "chore: prepare vX.Y.Z release notes"
 #    `git tag -n` and on GitHub releases.
 git tag -a vX.Y.Z -m "vX.Y.Z - Short description"
 
-# 3. Push commit + tags.
-git push origin main --tags
+# 3. Push the commit and the one release tag together.
+git push --atomic origin main refs/tags/vX.Y.Z
 ```
 
 Within ~60s the box's `kipclip-release.timer` fires, `update.sh` notices the new
 tag, builds in `/var/lib/kipclip/releases/vX.Y.Z/`, atomic-swaps `current`,
 restarts `kipclip`, and health-checks the new process.
+
+The **Publish GitHub release** workflow runs when the tag is pushed. It selects
+the newest stable tag on `main`, waits for production health to report that
+version, then publishes the matching GitHub Release from the tagged changelog
+and verifies that GitHub lists it as latest. If a rollout fails or is pinned,
+the workflow fails visibly after a bounded wait. Once production is healthy on
+the intended tag, run **Publish GitHub release** manually from the Actions tab.
+Existing published release notes are kept on reruns.
 
 The **first Hono release** instead goes through the runtime-cutover transaction
 described below (with its own ordering and timer notes).

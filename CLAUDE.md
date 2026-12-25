@@ -257,7 +257,9 @@ To cut a new release from any machine with push perms:
    add a fresh `[Unreleased]` section above
 3. Commit the changelog update
 4. Tag the commit: `git tag -a vX.Y.Z -m "vX.Y.Z - Short description"`
-5. Push with tags: `git push origin main --tags`
+5. Push the commit and release tag together:
+   `git push --atomic origin main refs/tags/vX.Y.Z`.
+6. Confirm **Publish GitHub release** succeeds once production is healthy.
 
 Within ~60s, the box swaps to the new tag. Verify with
 `curl https://kipclip.com/api/version`. The frontend Footer shows the running
