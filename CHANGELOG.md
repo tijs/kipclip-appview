@@ -4,6 +4,16 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-29
+
+### Changed
+
+- Pilot accounts can choose Public or Private in the regular bookmark form and
+  filter their library and reading list by visibility. Existing bookmarks stay
+  where they are. Connection settings and private export remain in Test Lab.
+- The Comail pilot suggests newsletters from the connected inbox. Choose which
+  ones Kipclip reads and save changes without changing email subscriptions.
+
 ## [0.36.0] - 2026-12-29
 
 ### Added

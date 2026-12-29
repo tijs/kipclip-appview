@@ -783,12 +783,20 @@ Deno.test("Test Lab shows Connected without starting authorization and hides Con
     "../../frontend/components/ComailSettings.tsx"
   );
   const paths: string[] = [];
-  const view = await mount((path) => {
+  let selection = {
+    enabled: true,
+    senders: ["old@example.com"],
+    publicSave: false,
+  };
+  const view = await mount((path, init) => {
+    if (path === "/api/comail/pilot") {
+      selection = JSON.parse(String(init?.body));
+    }
     paths.push(path);
     return Promise.resolve(
       Response.json(
         path === "/api/comail/status"
-          ? { enabled: true, readerOn: true }
+          ? { enabled: true, readerOn: true, run: selection }
           : path === "/api/reader/progress"
           ? {
             discovered: 52,
@@ -802,6 +810,8 @@ Deno.test("Test Lab shows Connected without starting authorization and hides Con
             baseline: 0.5,
             running: true,
           }
+          : path === "/api/comail/newsletters"
+          ? { senders: [{ address: "daily@example.com", count: 2 }] }
           : { connection: "connected", spaces: 1 },
       ),
     );
@@ -811,12 +821,42 @@ Deno.test("Test Lab shows Connected without starting authorization and hides Con
       "/api/comail/status",
       "/api/comail/connection",
       "/api/reader/progress",
+      "/api/comail/newsletters",
     ]);
     const rendered = JSON.stringify(view.root.toJSON());
     assertEquals(rendered.includes("Connected"), true);
     assertEquals(rendered.includes("Keyword baseline"), true);
     assertEquals(rendered.includes("75%"), true);
     assertEquals(rendered.includes("Connect Comail"), false);
+    const senderButton = (action: string) =>
+      view.root.root.findByProps({
+        "aria-label": action + " daily@example.com",
+      });
+    await act(() => senderButton("Start reading").props.onClick());
+    await act(() => senderButton("Stop reading").props.onClick());
+    await act(() => senderButton("Start reading").props.onClick());
+    await act(() =>
+      view.root.root.findByProps({
+        "aria-label": "Stop reading old@example.com",
+      }).props.onClick()
+    );
+    assertEquals(paths.includes("/api/comail/pilot"), false);
+    assertEquals(
+      JSON.stringify(view.root.toJSON()).includes(
+        "Start reading old@example.com",
+      ),
+      true,
+    );
+    await act(() =>
+      view.root.root.findAllByType("button").find((b) =>
+        b.children.includes("Save changes")
+      )!.props.onClick()
+    );
+    assertEquals(selection, {
+      enabled: true,
+      senders: ["daily@example.com"],
+      publicSave: false,
+    });
   } finally {
     await view.close();
   }
@@ -1111,54 +1151,133 @@ Deno.test("private suggestions replace the acted-on card in place past the first
   }
 });
 
-Deno.test("private Test Lab shows owner links without loading previews and clears them on revocation", async () => {
+Deno.test("pilot merges 32 public and 13 private matches, isolates settings and clears Space data", async () => {
   const { PrivateBookmarks } = await import(
     "../../frontend/components/PrivateBookmarks.tsx"
   );
   const calls: string[] = [];
+  const did = "did:plc:test";
+  const view = await mount((path, init) => {
+    calls.push(path);
+    assertEquals(JSON.parse(String(init?.body)), { did, action: "list" });
+    return Promise.resolve(
+      calls.length === 1
+        ? Response.json({
+          connected: true,
+          readOnly: false,
+          bookmarks: Array.from({ length: 13 }, (_, i) => ({
+            ...bookmark(String(i)),
+            uri: "at:space/" + did + "/com.kipclip.bookmarks/personal/" + did +
+              "/community.lexicon.bookmarks.bookmark/" + i,
+            title: "Secret title",
+            tags: ["Alpha", "Personal", "toread"],
+            annotationCid: null,
+          })),
+        })
+        : Response.json({ error: "Reconnect" }, { status: 403 }),
+    );
+  }, React.createElement(PrivateBookmarks, { empty: true }));
+  try {
+    await act(() => view.api.setSession({ did, handle: "test" }));
+    assertEquals(calls, []);
+    await act(() =>
+      view.api.setSession({ did, handle: "test", privateBookmarks: true })
+    );
+    await act(() =>
+      view.api.setBookmarks(
+        Array.from(
+          { length: 32 },
+          (_, i) => ({ ...bookmark(String(i)), tags: ["alpha"] }),
+        ),
+      )
+    );
+    await act(() => view.api.toggleTag("Alpha"));
+    assertEquals(view.api.filteredBookmarks.length, 45);
+    assertEquals(view.api.bookmarks.length, 32);
+    assertEquals(view.api.tags, []);
+    const settings = JSON.stringify(view.root.toJSON());
+    assertEquals(settings.includes("Secret title"), false);
+    assertEquals(settings.includes("Export private JSON"), true);
+    await act(() => view.api.personal.setFilter("private"));
+    assertEquals(view.api.filteredBookmarks.length, 13);
+    await act(() => view.api.personal.setFilter("public"));
+    assertEquals(view.api.filteredBookmarks.length, 32);
+    await act(() => view.api.personal.setFilter("all"));
+    await act(() => view.api.toggleTag("Personal"));
+    assertEquals(view.api.filteredBookmarks.length, 13);
+    assertEquals(view.api.readingListBookmarks.length, 13);
+    await act(() => view.api.personal.refresh());
+    assertEquals(view.api.personal.bookmarks.length, 0);
+    await act(() =>
+      view.api.setSession({ did: "did:plc:other", handle: "other" })
+    );
+    assertEquals(view.api.personal.enabled, false);
+    assertEquals(view.api.filteredBookmarks, []);
+    assertEquals(calls, ["/api/private-bookmarks", "/api/private-bookmarks"]);
+  } finally {
+    await view.close();
+  }
+});
+
+Deno.test("Add keeps a private draft private when authorization expires", async () => {
+  const { AddBookmark } = await import(
+    "../../frontend/components/AddBookmark.tsx"
+  );
+  const calls: string[] = [];
+  const did = "did:plc:test";
+  let write;
   const view = await mount(
     (path, init) => {
+      if (path === "/api/preferences/domain-tags") {
+        return Promise.resolve(Response.json({ rules: [] }));
+      }
       calls.push(path);
-      assertEquals(JSON.parse(String(init?.body)), {
-        did: "did:plc:test",
-        action: "list",
-      });
+      const body = JSON.parse(String(init?.body));
+      if (body.action === "create") write = body;
       return Promise.resolve(
         calls.length === 1
-          ? Response.json({
-            connected: true,
-            readOnly: true,
-            bookmarks: [{
-              ...bookmark("secret"),
-              title: "Secret title",
-              note: "Private text",
-            }],
-          })
-          : Response.json({ error: "Reconnect private bookmarks" }, {
-            status: 403,
-          }),
+          ? Response.json({ connected: true, readOnly: false, bookmarks: [] })
+          : Response.json({ error: "Reconnect" }, { status: 403 }),
       );
     },
-    React.createElement(PrivateBookmarks, { did: "did:plc:test", empty: true }),
+    React.createElement(AddBookmark, {
+      availableTags: [],
+      onClose: () => {
+        throw Error("unexpected close");
+      },
+      onBookmarkAdded: () => {
+        throw Error("public write");
+      },
+    }),
   );
   try {
-    const rendered = JSON.stringify(view.root.toJSON());
-    assertEquals(rendered.includes("Secret title"), true);
-    assertEquals(rendered.includes("Export JSON"), true);
-    assertEquals(rendered.includes("Save privately"), false);
-    assertEquals(view.root.root.findAllByType("img").length, 0);
-    const refresh = view.root.root.findAllByType("button").find((b: any) =>
-      b.children.includes("Refresh")
+    await act(() =>
+      view.api.setSession({ did, handle: "test", privateBookmarks: true })
     );
-    await act(async () => {
-      refresh.props.onClick();
-      await Promise.resolve();
+    const root = view.root.root;
+    await act(() =>
+      root.findAllByProps({ name: "visibility" })[1].props.onChange()
+    );
+    const subject = "https://secret.test/story";
+    await act(() =>
+      root.findByProps({ id: "url" }).props.onChange({
+        target: { value: subject },
+      })
+    );
+    await act(() =>
+      root.findByType("form").props.onSubmit({ preventDefault() {} })
+    );
+    assertEquals(write, {
+      did,
+      action: "create",
+      item: { subject, title: "", tags: [], note: "" },
     });
+    assertEquals(root.findByProps({ id: "url" }).props.value, subject);
     assertEquals(
-      JSON.stringify(view.root.toJSON()).includes("Secret title"),
-      false,
+      root.findAllByProps({ name: "visibility" })[1].props.checked,
+      true,
     );
-    assertEquals(calls, ["/api/private-bookmarks", "/api/private-bookmarks"]);
+    assertEquals(calls, Array(3).fill("/api/private-bookmarks"));
   } finally {
     await view.close();
   }

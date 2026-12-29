@@ -1,3 +1,4 @@
+import { VisibilityFilters } from "./VisibilityField.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Key } from "react";
 import { useApp } from "../context/AppContext.tsx";
@@ -84,7 +85,9 @@ function ReadingListCard(
       )}
       <ReaderCardContent
         title={bookmark.title || domain}
-        domain={domain}
+        domain={bookmark.visibility === "private"
+          ? "Private · " + domain
+          : domain}
         description={bookmark.description}
         image={bookmark.image}
         favicon={bookmark.favicon}
@@ -233,6 +236,7 @@ function ReadingListTagSidebar() {
 
 export function ReadingList() {
   const {
+    personal,
     filteredReadingList,
     readingListBookmarks,
     totalReadingList,
@@ -317,11 +321,14 @@ export function ReadingList() {
   }, []);
   const displayedReadingList = useMemo(() => {
     const position = (item: EnrichedBookmark) =>
-      rankingOrder.get(item.uri.split("/").pop()!)?.index ?? Infinity;
+      item.visibility === "private"
+        ? Infinity
+        : rankingOrder.get(item.uri.split("/").pop()!)?.index ?? Infinity;
     return filteredReadingList.filter((item) => !hidden.has(item.uri)).sort((
       a,
       b,
     ) => position(a) - position(b)).map((item) => {
+      if (item.visibility === "private") return item;
       const latest = rankingOrder.get(item.uri.split("/").pop()!);
       if (!latest || latest.cid !== item.cid) return item;
       return {
@@ -337,6 +344,7 @@ export function ReadingList() {
     action: ReaderAction | "open",
     rating?: ReaderRating,
   ) {
+    if (bookmark.visibility === "private") return false;
     const rkey = bookmark.uri.split("/").pop()!;
     try {
       let response = await apiPost("/api/reader/actions", {
@@ -448,7 +456,10 @@ export function ReadingList() {
   if (readingListBookmarks.length === 0) {
     return (
       <div className="flex flex-col flex-1 px-4 py-8 md:overflow-y-auto">
-        {readerEnabled && <ReaderSuggestions />}
+        <VisibilityFilters />
+        {readerEnabled && personal.filter !== "private" && (
+          <ReaderSuggestions />
+        )}
         <ReadingListEmpty tagName={preferences.readingListTag} />
       </div>
     );
@@ -459,7 +470,10 @@ export function ReadingList() {
       <ReadingListTagSidebar />
       <main className="flex-1 px-4 py-8 md:overflow-y-auto">
         <div className="max-w-3xl mx-auto">
-          {readerEnabled && <ReaderSuggestions />}
+          <VisibilityFilters />
+          {readerEnabled && personal.filter !== "private" && (
+            <ReaderSuggestions />
+          )}
           {/* Desktop header with search */}
           <div className="hidden md:block mb-6">
             <div className="flex items-center justify-between mb-4">
@@ -571,8 +585,26 @@ export function ReadingList() {
                     key={bookmark.uri}
                     bookmark={bookmark}
                     dateFormat={dateFormat}
-                    readerEnabled={readerEnabled}
-                    onMarkAsRead={markAsRead}
+                    readerEnabled={readerEnabled &&
+                      bookmark.visibility !== "private"}
+                    onMarkAsRead={(item) => {
+                      if (item.visibility !== "private") {
+                        markAsRead(item);
+                        return;
+                      }
+                      const tags = (item.tags ?? []).filter((tag) =>
+                        tag.toLowerCase() !==
+                          preferences.readingListTag.toLowerCase()
+                      );
+                      void personal.mutate("edit", {
+                        ...item,
+                        title: item.title ?? "",
+                        note: item.note ?? "",
+                        tags,
+                      }).then(() => toast("Marked as read")).catch(() =>
+                        toast.error("Could not update private bookmark.")
+                      );
+                    }}
                     onOpen={(bookmark) => {
                       setDetail(bookmark);
                       void send(bookmark, "open");

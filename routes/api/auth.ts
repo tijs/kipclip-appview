@@ -3,6 +3,7 @@
  * Handles session management.
  */
 
+import { privateAccess } from "../../lib/private-bookmarks/auth.ts";
 import type { App } from "../../lib/http-app.ts";
 import { getOAuth } from "../../lib/oauth-config.ts";
 import { markSeenDid } from "../../lib/seen-dids.ts";
@@ -28,6 +29,9 @@ export function registerAuthRoutes(app: App<any>): App<any> {
     const response = Response.json({
       did: result.session.did,
       handle: result.session.handle,
+      ...(privateAccess(result.session.did) !== "off"
+        ? { privateBookmarks: true }
+        : {}),
     });
     if (result.setCookieHeader) {
       response.headers.set("Set-Cookie", result.setCookieHeader);

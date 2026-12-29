@@ -234,3 +234,25 @@ Deno.test("stalled blob obeys deadline and understated sizes cannot exceed the b
     MailError,
   );
 });
+
+Deno.test("newsletter discovery reports exact senders and counts without exposing mail", async () => {
+  const { discoverNewsletters } = await import("../lib/comail/discovery.ts");
+  const raw = encoder.encode(
+    "From: Alice <ALICE@example.com>\r\nList-Unsubscribe: <mailto:leave@example.com>\r\nSubject: Private subject\r\n\r\nPrivate content",
+  );
+  const reader = new FakeReader([
+    item("1"),
+    item("2"),
+    item("3", { initialMailbox: "Sent" }),
+  ], new Map([[CID, raw]]));
+  const scan = () =>
+    discoverNewsletters(reader, REPO, new AbortController().signal);
+  assertEquals(await scan(), {
+    partial: false,
+    senders: [{ address: "alice@example.com", count: 2 }],
+  });
+  reader.blobs.set(CID, rawMail());
+  assertEquals(await scan(), { partial: false, senders: [] });
+  reader.failBlob = true;
+  assertEquals(await scan(), { partial: true, senders: [] });
+});

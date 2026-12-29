@@ -99,6 +99,8 @@ export function App() {
         setSession({
           did: data.did,
           handle: data.handle,
+          privateBookmarks: data.privateBookmarks === true &&
+            !globalThis.location.pathname.startsWith("/share/"),
         });
         saveIdentity(data.handle, data.did);
       }
@@ -161,7 +163,8 @@ export function App() {
   }
 
   if (currentPath === "/save") {
-    return <Save />;
+    if (loading) return null;
+    return <Save key={session?.did} />;
   }
 
   // Handle shared bookmarks route: /share/:did/:encodedTags
@@ -225,7 +228,7 @@ export function App() {
 
   // Settings page - requires session and loaded data
   if (currentPath === "/settings") {
-    return <Settings />;
+    return <Settings key={session.did} />;
   }
 
   return (
@@ -301,7 +304,7 @@ export function App() {
             <TagSidebar />
             <main className="flex-1 px-4 py-8 max-w-7xl mx-auto w-full md:overflow-y-auto">
               {!isSupporter && <SupportBanner />}
-              <BookmarkList />
+              <BookmarkList key={session.did} />
             </main>
           </div>
         )

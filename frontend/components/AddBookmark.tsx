@@ -1,3 +1,4 @@
+import { VisibilityField } from "./VisibilityField.tsx";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import type { EnrichedBookmark, EnrichedTag } from "../../shared/types.ts";
@@ -23,7 +24,12 @@ export function AddBookmark({
   availableTags,
   onTagsChanged,
 }: AddBookmarkProps) {
-  const { bookmarks } = useApp();
+  const { bookmarks, personal, libraryTags } = useApp();
+  const [privateSave, setPrivateSave] = useState(
+    personal.enabled && personal.filter === "private",
+  );
+  const [note, setNote] = useState("");
+  const blocked = privateSave && (!personal.connected || personal.readOnly);
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState<string[]>([]);
@@ -34,7 +40,7 @@ export function AddBookmark({
   function findDuplicates(inputUrl: string): EnrichedBookmark[] {
     const inputBase = normalizeUrlForMatching(inputUrl);
     if (!inputBase) return [];
-    return bookmarks.filter((b) =>
+    return (privateSave ? personal.bookmarks : bookmarks).filter((b) =>
       normalizeUrlForMatching(b.subject) === inputBase
     );
   }
@@ -44,6 +50,17 @@ export function AddBookmark({
     setError(null);
 
     try {
+      if (privateSave) {
+        await personal.mutate("create", {
+          subject: url.trim(),
+          title: title.trim(),
+          tags,
+          note: note.trim(),
+        });
+        if (personal.filter === "public") personal.setFilter("all");
+        onClose();
+        return;
+      }
       const response = await apiPost("/api/bookmarks", {
         url: url.trim(),
         title: title.trim(),
@@ -68,7 +85,7 @@ export function AddBookmark({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!url.trim()) return;
+    if (!url.trim() || blocked) return;
 
     const matches = findDuplicates(url.trim());
     if (matches.length > 0) {
@@ -122,6 +139,11 @@ export function AddBookmark({
           )
           : (
             <form onSubmit={handleSubmit} className="space-y-4">
+              <VisibilityField
+                privateSave={privateSave}
+                change={setPrivateSave}
+                disabled={loading}
+              />
               <div>
                 <label
                   htmlFor="url"
@@ -143,6 +165,7 @@ export function AddBookmark({
               </div>
 
               <BookmarkTitleInput
+                privateSave={privateSave}
                 value={title}
                 onChange={setTitle}
                 disabled={loading}
@@ -153,19 +176,33 @@ export function AddBookmark({
                   Tags (optional)
                 </label>
                 <TagInput
+                  remember={!privateSave}
                   tags={tags}
                   onTagsChange={setTags}
-                  availableTags={availableTags}
+                  availableTags={privateSave ? libraryTags : availableTags}
                   disabled={loading}
                   compact
                 />
-                <DomainTagSuggestions
-                  url={url}
-                  selected={tags}
-                  available={availableTags}
-                  onChange={setTags}
-                  disabled={loading}
-                />
+                {!privateSave && (
+                  <DomainTagSuggestions
+                    url={url}
+                    selected={tags}
+                    available={availableTags}
+                    onChange={setTags}
+                    disabled={loading}
+                  />
+                )}
+                {privateSave && (
+                  <label className="block mt-3 text-sm">
+                    Note (optional)<textarea
+                      className="block w-full border rounded-lg p-2 mt-1"
+                      value={note}
+                      maxLength={10000}
+                      disabled={loading}
+                      onChange={(e) => setNote(e.target.value)}
+                    />
+                  </label>
+                )}
               </div>
 
               <div className="flex gap-3">
@@ -182,10 +219,14 @@ export function AddBookmark({
                   type="submit"
                   variant="primary"
                   loading={loading}
-                  disabled={!url.trim()}
+                  disabled={!url.trim() || blocked}
                   fullWidth
                 >
-                  {loading ? "Adding..." : "Add Bookmark"}
+                  {loading
+                    ? "Adding..."
+                    : privateSave
+                    ? "Save privately"
+                    : "Add Bookmark"}
                 </Button>
               </div>
             </form>

@@ -31,7 +31,14 @@ import {
   recordSignal,
   setReaderPreferences,
 } from "../../lib/reader/store.ts";
-import { parseSpaceUri } from "../../lib/space-reader.ts";
+import { mailbox } from "../../lib/comail/schema.ts";
+import type { MailReader } from "../../lib/comail/messages.ts";
+import { discoverNewsletters } from "../../lib/comail/discovery.ts";
+import {
+  buildSpaceUri,
+  openSpaceReader,
+  parseSpaceUri,
+} from "../../lib/space-reader.ts";
 
 const CONNECTION_TIMEOUT_MS = 5_000;
 
@@ -172,6 +179,46 @@ export function registerComailRoutes(app: App<any>): App<any> {
         Response.json({ connection: "unavailable", spaces: 0 }),
         setCookieHeader,
       );
+    }
+  });
+
+  app = app.post("/api/comail/newsletters", async (ctx) => {
+    if (ctx.req.headers.get("origin") !== new URL(getBaseUrl()).origin) {
+      return new Response(null, { status: 403 });
+    }
+    const { session, setCookieHeader } = await getSessionFromRequest(ctx.req);
+    if (!session || !comailReaderEnabledFor(session.did)) {
+      return new Response(null, { status: 404 });
+    }
+    const did = session.did;
+    const prefs = await getReaderPreferences(db, did);
+    if (
+      prefs?.spaceType !== "email.atmos.mailbox" ||
+      prefs.spaceType !== comailSpaceType() || prefs.spaceAuthority !== did ||
+      !prefs.spaceSkey
+    ) return new Response(null, { status: 403 });
+    try {
+      const owner = await mailSession(did);
+      if (!owner) return new Response(null, { status: 403 });
+      const space = buildSpaceUri(did, prefs.spaceType, prefs.spaceSkey);
+      const reader = openSpaceReader(
+        mailbox,
+        space as Parameters<typeof openSpaceReader>[1],
+        owner,
+      );
+      const result = await discoverNewsletters(
+        reader as unknown as MailReader,
+        did,
+        ctx.req.signal,
+      );
+      return setSessionCookie(
+        Response.json(result, {
+          headers: { "Cache-Control": "private, no-store" },
+        }),
+        setCookieHeader,
+      );
+    } catch {
+      return new Response(null, { status: 502 });
     }
   });
 

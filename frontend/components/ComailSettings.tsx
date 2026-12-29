@@ -1,3 +1,4 @@
+import { NewsletterSources } from "./NewsletterSources.tsx";
 import { useEffect, useState } from "react";
 import { ReaderProgress } from "./ReaderProgress.tsx";
 import { apiGet, apiPost } from "../utils/api.ts";
@@ -48,7 +49,7 @@ export function ComailSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [senders, setSenders] = useState("");
+  const [senders, setSenders] = useState<string[]>([]);
   const [publish, setPublish] = useState(false);
   async function change(path: string, body?: unknown) {
     setBusy(true);
@@ -79,7 +80,7 @@ export function ComailSettings() {
       })
       .then((value: ComailStatus) => {
         setStatus(value);
-        setSenders(value.run?.senders.join(", ") ?? "");
+        setSenders(value.run?.senders ?? []);
         setPublish(value.run?.publicSave ?? false);
         return value;
       });
@@ -253,24 +254,25 @@ export function ComailSettings() {
       <div className="space-y-3 rounded-lg border p-4">
         <h4 className="font-medium">Private recommendations</h4>
         <p className="text-sm">
-          Rank your reading list on the Kipclip server. Optionally add
-          newsletter senders. Kipclip scans your connected inbox to match these
-          addresses and scores links from matching newsletters. Leave this blank
-          to rank bookmarks only.
+          Rank your reading list on the Kipclip server. Kipclip checks up to 50
+          inbox messages for newsletter headers. Only selected senders
+          contribute links.
         </p>
-        <label className="block text-sm">
-          Newsletter email addresses, separated by commas
-          <input
-            value={senders}
-            onChange={(e) => setSenders(e.target.value)}
-            className="block w-full border rounded p-2"
-          />
-        </label>
+        <NewsletterSources
+          selected={senders}
+          saved={status?.run?.senders ?? []}
+          connected={connection === "connected"}
+          disabled={busy || !status}
+          onChange={(next) => {
+            setSenders(next);
+            if (!next.length) setPublish(false);
+          }}
+        />
         <label className="flex items-start gap-2 text-sm">
           <input
             type="checkbox"
             checked={publish}
-            disabled={!senders.trim()}
+            disabled={!senders.length}
             onChange={(e) => setPublish(e.target.checked)}
           />Allow verified public articles to be saved as public bookmarks if
           automatic saving becomes available. Currently off for the entire
@@ -280,18 +282,16 @@ export function ComailSettings() {
           <button
             type="button"
             disabled={busy || !status ||
-              (!!senders.trim() && connection !== "connected")}
+              (!!senders.length && connection !== "connected")}
             className="rounded bg-gray-800 text-white px-3 py-2"
             onClick={() =>
               void change("/api/comail/pilot", {
                 enabled: true,
-                senders: senders.split(",").map((s) => s.trim()).filter(
-                  Boolean,
-                ),
+                senders,
                 publicSave: publish,
               })}
           >
-            {status?.run ? "Update ranking" : "Start private ranking"}
+            {status?.run ? "Save changes" : "Start private ranking"}
           </button>
           {status?.run && (
             <button

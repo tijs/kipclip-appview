@@ -1,3 +1,4 @@
+import { VisibilityFilters } from "./VisibilityField.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddBookmark } from "./AddBookmark.tsx";
 import {
@@ -123,7 +124,9 @@ export function BookmarkList() {
     bookmarks: allBookmarks,
     filteredBookmarks: bookmarks,
     totalBookmarks,
-    tags: availableTags,
+    libraryTags: availableTags,
+    tags: publicTags,
+    personal,
     selectedTags,
     preferences,
     addBookmark,
@@ -230,7 +233,11 @@ export function BookmarkList() {
   }, []);
 
   function selectAll() {
-    setSelectedUris(new Set(bookmarks.map((b) => b.uri)));
+    setSelectedUris(
+      new Set(
+        bookmarks.filter((b) => b.visibility !== "private").map((b) => b.uri),
+      ),
+    );
   }
 
   function deselectAll() {
@@ -342,7 +349,7 @@ export function BookmarkList() {
     setError(null);
     const toastId = toast("Refreshing bookmarks...");
     try {
-      await refreshData(toastId);
+      await Promise.all([refreshData(toastId), personal.refresh()]);
     } catch (err: any) {
       setError(err.message);
       toast.error("Refresh failed", { id: toastId });
@@ -350,6 +357,12 @@ export function BookmarkList() {
   }
 
   function handleBookmarkUpdated(bookmark: EnrichedBookmark) {
+    if (bookmark.visibility === "private") {
+      setEditingBookmark(null);
+      setDetailBookmark(null);
+      toast("Private bookmark updated");
+      return;
+    }
     updateBookmark(bookmark);
     setEditingBookmark(null);
     // Update detail view if it's showing the same bookmark
@@ -362,18 +375,19 @@ export function BookmarkList() {
   function handleBookmarkDeleted(uri: string) {
     const deleted = allBookmarks.find((b) => b.uri === uri);
     const remaining = allBookmarks.filter((b) => b.uri !== uri);
-    deleteBookmark(uri);
+    if (!uri.startsWith("at:space/")) deleteBookmark(uri);
     setEditingBookmark(null);
     setDetailBookmark(null);
 
     if (deleted?.tags?.length) {
-      const orphaned = findOrphanedTags([deleted], remaining, availableTags);
+      const orphaned = findOrphanedTags([deleted], remaining, publicTags);
       if (orphaned.length > 0) setOrphanedTags(orphaned);
     }
     toast("Bookmark deleted");
   }
 
   function handleBookmarkAdded(bookmark: EnrichedBookmark) {
+    if (personal.filter === "private") personal.setFilter("all");
     addBookmark(bookmark);
     setShowAddModal(false);
     toast("Bookmark saved");
@@ -401,6 +415,15 @@ export function BookmarkList() {
       // Add tag to existing tags
       const newTags = [...(bookmark.tags || []), tagValue];
 
+      if (bookmark.visibility === "private") {
+        await personal.mutate("edit", {
+          ...bookmark,
+          title: bookmark.title ?? "",
+          note: bookmark.note ?? "",
+          tags: newTags,
+        });
+        return;
+      }
       // Update via API
       const response = await apiPatch(`/api/bookmarks/${rkey}`, {
         tags: newTags,
@@ -429,6 +452,16 @@ export function BookmarkList() {
   }
 
   async function handleSwipeDelete(bookmark: EnrichedBookmark) {
+    if (bookmark.visibility === "private") {
+      await personal.mutate("delete", {
+        ...bookmark,
+        title: bookmark.title ?? "",
+        note: bookmark.note ?? "",
+        tags: bookmark.tags ?? [],
+      });
+      handleBookmarkDeleted(bookmark.uri);
+      return;
+    }
     const rkey = bookmark.uri.split("/").pop();
     if (!rkey) throw new Error("Invalid bookmark URI");
 
@@ -438,6 +471,12 @@ export function BookmarkList() {
     handleBookmarkDeleted(bookmark.uri);
   }
 
+  useEffect(() => {
+    if (!personal.connected) {
+      setDetailBookmark((b) => b?.visibility === "private" ? null : b);
+      setEditingBookmark((b) => b?.visibility === "private" ? null : b);
+    }
+  }, [personal.connected]);
   if (error) {
     return (
       <div className="text-center py-20">
@@ -705,6 +744,10 @@ export function BookmarkList() {
         </div>
       </div>
 
+      <VisibilityFilters
+        onChange={exitSelectMode}
+        isSelectMode={isSelectMode}
+      />
       {/* Active tag filters and matching tag suggestions */}
       {(hasTagFilters || matchingTags.length > 0) && (
         <div className="mb-4 flex flex-wrap gap-2 items-center">
@@ -809,11 +852,16 @@ export function BookmarkList() {
                     isDragOver={dragOverBookmark === bookmark.uri}
                     imageError={imageErrors.has(bookmark.uri)}
                     dateFormat={dateFormat}
-                    isSelectMode={isSelectMode}
+                    isSelectMode={isSelectMode &&
+                      bookmark.visibility !== "private"}
                     isSelected={selectedUris.has(bookmark.uri)}
                     onClick={() =>
                       isSelectMode
-                        ? toggleSelection(bookmark.uri)
+                        ? bookmark.visibility === "private"
+                          ? toast(
+                            "Bulk actions currently apply to public bookmarks only.",
+                          )
+                          : toggleSelection(bookmark.uri)
                         : setDetailBookmark(bookmark)}
                     onTagClick={toggleTag}
                     onDragOver={(e) => {
@@ -862,7 +910,7 @@ export function BookmarkList() {
         <AddBookmark
           onClose={() => setShowAddModal(false)}
           onBookmarkAdded={handleBookmarkAdded}
-          availableTags={availableTags}
+          availableTags={publicTags}
           onTagsChanged={loadTags}
         />
       )}
@@ -880,7 +928,9 @@ export function BookmarkList() {
       {editingBookmark && (
         <EditBookmark
           bookmark={editingBookmark}
-          availableTags={availableTags}
+          availableTags={editingBookmark.visibility === "private"
+            ? availableTags
+            : publicTags}
           onClose={() => setEditingBookmark(null)}
           onBookmarkUpdated={handleBookmarkUpdated}
           onBookmarkDeleted={handleBookmarkDeleted}
@@ -908,10 +958,11 @@ export function BookmarkList() {
       {isSelectMode && selectedUris.size > 0 && (
         <BulkActionToolbar
           selectedCount={selectedUris.size}
-          totalCount={bookmarks.length}
+          totalCount={bookmarks.filter((b) => b.visibility !== "private")
+            .length}
           selectedUris={selectedUris}
-          bookmarks={bookmarks}
-          availableTags={availableTags}
+          bookmarks={bookmarks.filter((b) => b.visibility !== "private")}
+          availableTags={publicTags}
           onSelectAll={selectAll}
           onDeselectAll={deselectAll}
           onComplete={(deletedUris, updatedBookmarks) => {
@@ -929,7 +980,7 @@ export function BookmarkList() {
               const orphaned = findOrphanedTags(
                 deleted,
                 remaining,
-                availableTags,
+                publicTags,
               );
               if (orphaned.length > 0) setOrphanedTags(orphaned);
             }
@@ -949,7 +1000,7 @@ export function BookmarkList() {
               const orphaned = findOrphanedTags(
                 deleted,
                 remaining,
-                availableTags,
+                publicTags,
               );
               if (orphaned.length > 0) setOrphanedTags(orphaned);
             }

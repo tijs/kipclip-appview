@@ -139,6 +139,9 @@ function CardView(
 
       <div className="flex items-center gap-2 text-xs text-gray-400">
         <span>{formatDate(bookmark.createdAt, dateFormat)}</span>
+        {bookmark.visibility === "private" && (
+          <span className="text-xs font-medium text-gray-600">Private</span>
+        )}
         {bookmark.note && <NoteIcon />}
       </div>
 
@@ -188,6 +191,9 @@ function ListView(
           <h3 className="font-medium text-gray-800 truncate text-sm">
             {getTitle(bookmark)}
           </h3>
+          {bookmark.visibility === "private" && (
+            <span className="text-xs font-medium text-gray-600">Private</span>
+          )}
           {bookmark.note && <NoteIcon />}
         </div>
         <div className="text-xs text-gray-400 truncate">

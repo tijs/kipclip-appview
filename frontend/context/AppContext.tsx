@@ -1,3 +1,4 @@
+import { usePrivateLibrary } from "../hooks/usePrivateLibrary.ts";
 import {
   createContext,
   type ReactNode,
@@ -221,6 +222,8 @@ interface AppState {
 }
 
 interface AppContextValue extends AppState {
+  personal: ReturnType<typeof usePrivateLibrary>;
+  libraryTags: EnrichedTag[];
   // Session actions
   setSession: (session: SessionInfo | null) => void;
 
@@ -288,6 +291,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [session, setSessionRaw] = useState<SessionInfo | null>(null);
+  const personal = usePrivateLibrary(session);
   const [bookmarks, setBookmarks] = useState<EnrichedBookmark[]>([]);
   const [tags, setTagsRaw] = useState<EnrichedTag[]>([]);
   const sortTags = (t: EnrichedTag[]) =>
@@ -837,14 +841,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const library = useMemo(() => {
+    if (!personal.enabled || personal.filter === "public") return bookmarks;
+    const privateRows = personal.bookmarks.map((row) => ({
+      ...row,
+      visibility: "private" as const,
+    }));
+    return personal.filter === "private"
+      ? privateRows
+      : bookmarks.concat(privateRows);
+  }, [bookmarks, personal.bookmarks, personal.enabled, personal.filter]);
+  const libraryTags = useMemo(() => {
+    if (!personal.enabled) return tags;
+    const names = new Map<string, EnrichedTag>(
+      tags.map((t) => [t.value.toLowerCase(), t]),
+    );
+    for (const row of personal.bookmarks) {
+      for (const value of row.tags) {
+        if (!names.has(value.toLowerCase())) {
+          names.set(value.toLowerCase(), {
+            uri: "private-tag:" + value,
+            cid: "",
+            value,
+            createdAt: row.createdAt,
+          });
+        }
+      }
+    }
+    return sortTags([...names.values()]);
+  }, [tags, personal.enabled, personal.bookmarks]);
+
   // Derive selectedTags from search query
   const parsedQuery = useMemo(
     () =>
       parseSearchQuery(
         bookmarkSearchQuery,
-        tags.map((t) => t.value),
+        libraryTags.map((t) => t.value),
       ),
-    [bookmarkSearchQuery, tags],
+    [bookmarkSearchQuery, libraryTags],
   );
   const selectedTags = useMemo(
     () => new Set(parsedQuery.tags),
@@ -853,12 +887,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Filter actions
   function toggleTag(tagValue: string, excluded = false) {
-    if (!excluded) trackTagUsage(tagValue);
+    if (
+      !excluded &&
+      (!personal.enabled ||
+        tags.some((t) => t.value.toLowerCase() === tagValue.toLowerCase()))
+    ) trackTagUsage(tagValue);
     setBookmarkSearchQuery((query) =>
       toggleTagInQuery(
         query,
         tagValue,
-        tags.map((t) => t.value),
+        libraryTags.map((t) => t.value),
         excluded,
       )
     );
@@ -886,13 +924,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   // Pre-normalize tags once when bookmarks change (not on every filter)
-  const tagIndex = useMemo(() => buildTagIndex(bookmarks), [bookmarks]);
+  const tagIndex = useMemo(() => buildTagIndex(library), [library]);
 
   // Computed values
   const filteredBookmarks = useMemo(() => {
     perf.start("tagFilter");
     let result = filterByTags(
-      bookmarks,
+      library,
       selectedTags,
       tagIndex,
       parsedQuery.excludedTags,
@@ -909,17 +947,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // invisible at position 1700+. Mirror reads return createdAt DESC already,
     // so this sort is a no-op for mirror users and a correctness fix for PDS.
     return [...result].sort((a, b) =>
-      (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+      (b.createdAt ?? "").localeCompare(a.createdAt ?? "") ||
+      (personal.enabled ? a.uri.localeCompare(b.uri) : 0)
     );
-  }, [bookmarks, tagIndex, selectedTags, parsedQuery]);
+  }, [library, tagIndex, selectedTags, parsedQuery, personal.enabled]);
 
   const readingListBookmarks = useMemo(() => {
     const rlLower = preferences.readingListTag.toLowerCase();
-    return bookmarks.filter((b) => {
+    return library.filter((b) => {
       const tags = tagIndex.get(b.uri);
       return tags !== undefined && tags.has(rlLower);
     });
-  }, [bookmarks, tagIndex, preferences.readingListTag]);
+  }, [library, tagIndex, preferences.readingListTag]);
 
   const readingListTags = useMemo(() => {
     const tagSet = new Set<string>();
@@ -944,7 +983,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     return [...result].sort((a, b) =>
-      (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+      (b.createdAt ?? "").localeCompare(a.createdAt ?? "") ||
+      (personal.enabled ? a.uri.localeCompare(b.uri) : 0)
     );
   }, [
     readingListBookmarks,
@@ -967,7 +1007,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (isSyncing) return;
     const bookmarksNeedingEnrichment = readingListBookmarks.filter((b) => {
-      if (b.image) return false;
+      if (b.visibility === "private" || b.image) return false;
       if (enrichingRef.current.has(b.uri)) return false;
       const attempts = failedAttemptsRef.current.get(b.uri) || 0;
       return attempts < MAX_ENRICHMENT_RETRIES;
@@ -1084,6 +1124,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value: AppContextValue = {
     session,
+    personal,
+    libraryTags,
     bookmarks,
     tags,
     selectedTags,
@@ -1120,7 +1162,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setReadingListSearchQuery,
     isSyncing,
     firstPageReady,
-    totalBookmarks: bookmarks.length,
+    totalBookmarks: library.length,
     totalReadingList: readingListBookmarks.length,
     filteredBookmarks,
     readingListBookmarks,

@@ -583,7 +583,6 @@ export function Settings() {
           {session && (
             <PrivateBookmarks
               key={session.did}
-              did={session.did}
               empty={!labEnabled && !hasData}
             />
           )}

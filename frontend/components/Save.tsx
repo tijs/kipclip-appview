@@ -1,9 +1,11 @@
+import { useApp } from "../context/AppContext.tsx";
+import { normalizeUrlForMatching } from "../../shared/url-utils.ts";
+import { VisibilityField } from "./VisibilityField.tsx";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type {
   CheckDuplicatesResponse,
   EnrichedBookmark,
-  EnrichedTag,
 } from "../../shared/types.ts";
 import { DuplicateWarning } from "./DuplicateWarning.tsx";
 import { TagInput } from "./TagInput.tsx";
@@ -13,17 +15,19 @@ import { BookmarkTitleInput } from "./BookmarkTitleInput.tsx";
 import { buildLoginRedirectUrl } from "../../shared/login-redirect.ts";
 
 export function Save() {
-  const [session, setSession] = useState<
-    { did: string; handle: string } | null
-  >(null);
-  const [loading, setLoading] = useState(true);
+  const { personal, libraryTags, session, tags: availableTags } = useApp();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [privateSave, setPrivateSave] = useState(
+    personal.enabled && personal.filter === "private",
+  );
+  const [note, setNote] = useState("");
+  const blocked = privateSave && (!personal.connected || personal.readOnly);
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState<string[]>([]);
-  const [availableTags, setAvailableTags] = useState<EnrichedTag[]>([]);
+
   const [duplicates, setDuplicates] = useState<EnrichedBookmark[] | null>(null);
 
   useEffect(() => {
@@ -33,56 +37,7 @@ export function Save() {
     if (urlParam) {
       setUrl(urlParam);
     }
-
-    // Check session
-    checkSession();
   }, []);
-
-  async function checkSession() {
-    try {
-      const response = await fetch("/api/auth/session", {
-        credentials: "include",
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setSession({
-          did: data.did,
-          handle: data.handle,
-        });
-
-        // Fetch available tags for autocomplete (non-fatal)
-        try {
-          const tagsRes = await fetch("/api/tags", {
-            credentials: "include",
-          });
-          if (tagsRes.ok) {
-            const tagsData = await tagsRes.json();
-            setAvailableTags(tagsData.tags || []);
-          }
-        } catch {
-          // Autocomplete won't work, but that's fine
-        }
-      } else {
-        // Session check failed - log for debugging
-        console.warn("Session check failed:", {
-          status: response.status,
-          statusText: response.statusText,
-        });
-
-        // Try to get error details
-        try {
-          const errorData = await response.json();
-          console.warn("Session error details:", errorData);
-        } catch {
-          // Ignore JSON parse errors
-        }
-      }
-    } catch (error) {
-      console.error("Failed to check session:", error);
-    } finally {
-      setLoading(false);
-    }
-  }
 
   async function checkDuplicates(
     urlToCheck: string,
@@ -109,6 +64,16 @@ export function Save() {
     setError(null);
 
     try {
+      if (privateSave) {
+        await personal.mutate("create", {
+          subject: url.trim(),
+          title: title.trim(),
+          tags,
+          note: note.trim(),
+        });
+        setSaved(true);
+        return;
+      }
       const response = await fetch("/api/bookmarks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -148,12 +113,17 @@ export function Save() {
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
-    if (!url.trim()) return;
+    if (!url.trim() || blocked) return;
 
     setSaving(true);
     setError(null);
 
-    const matches = await checkDuplicates(url.trim());
+    const matches = privateSave
+      ? personal.bookmarks.filter((row) =>
+        normalizeUrlForMatching(row.subject) ===
+          normalizeUrlForMatching(url.trim())
+      )
+      : await checkDuplicates(url.trim());
     if (matches.length > 0) {
       setDuplicates(matches);
       setSaving(false);
@@ -173,19 +143,6 @@ export function Save() {
 
   function handleClose() {
     globalThis.close();
-  }
-
-  if (loading) {
-    return (
-      <div
-        className="flex items-center justify-center min-h-screen"
-        style={{
-          background: "linear-gradient(135deg, var(--cream) 0%, #e8f4f5 100%)",
-        }}
-      >
-        <div className="spinner"></div>
-      </div>
-    );
   }
 
   if (!session) {
@@ -325,6 +282,11 @@ export function Save() {
           )
           : (
             <form onSubmit={handleSave} className="space-y-4">
+              <VisibilityField
+                privateSave={privateSave}
+                change={setPrivateSave}
+                disabled={saving}
+              />
               <div>
                 <label
                   htmlFor="url"
@@ -346,6 +308,7 @@ export function Save() {
               </div>
 
               <BookmarkTitleInput
+                privateSave={privateSave}
                 value={title}
                 onChange={setTitle}
                 disabled={saving}
@@ -356,19 +319,33 @@ export function Save() {
                   Tags (optional)
                 </label>
                 <TagInput
+                  remember={!privateSave}
                   tags={tags}
                   onTagsChange={setTags}
-                  availableTags={availableTags}
+                  availableTags={privateSave ? libraryTags : availableTags}
                   disabled={saving}
                   compact
                 />
-                <DomainTagSuggestions
-                  url={url}
-                  selected={tags}
-                  available={availableTags}
-                  onChange={setTags}
-                  disabled={saving}
-                />
+                {!privateSave && (
+                  <DomainTagSuggestions
+                    url={url}
+                    selected={tags}
+                    available={availableTags}
+                    onChange={setTags}
+                    disabled={saving}
+                  />
+                )}
+                {privateSave && (
+                  <label className="block mt-3 text-sm">
+                    Note (optional)<textarea
+                      className="block w-full border rounded-lg p-2 mt-1"
+                      value={note}
+                      maxLength={10000}
+                      disabled={saving}
+                      onChange={(e) => setNote(e.target.value)}
+                    />
+                  </label>
+                )}
                 <p className="text-xs text-gray-500 mt-1.5">
                   Press{" "}
                   <kbd className="px-1.5 py-0.5 bg-gray-100 rounded font-mono">
@@ -382,10 +359,14 @@ export function Save() {
                 type="submit"
                 variant="primary"
                 loading={saving}
-                disabled={!url.trim()}
+                disabled={!url.trim() || blocked}
                 fullWidth
               >
-                {saving ? "Saving..." : "Save Bookmark"}
+                {saving
+                  ? "Saving..."
+                  : privateSave
+                  ? "Save privately"
+                  : "Save Bookmark"}
               </Button>
             </form>
           )}

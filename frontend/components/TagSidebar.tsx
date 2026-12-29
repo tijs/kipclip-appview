@@ -9,7 +9,8 @@ import { Button } from "./Button.tsx";
 
 export function TagSidebar() {
   const {
-    tags,
+    libraryTags: tags,
+    tags: publicTags,
     selectedTags,
     toggleTag,
     clearFilters,
@@ -94,8 +95,11 @@ export function TagSidebar() {
     toast("Tag deleted");
   }
 
+  const canShare = [...selectedTags].every((name) =>
+    publicTags.some((t) => t.value.toLowerCase() === name)
+  );
   function handleShareFiltered() {
-    if (!session || selectedTags.size === 0) return;
+    if (!session || !canShare || selectedTags.size === 0) return;
 
     // Look up original-case tag values for the share URL
     const originalCaseTags = tags
@@ -191,80 +195,82 @@ export function TagSidebar() {
           )}
           <span className="md:truncate">{tag.value}</span>
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setEditingTag(tag);
-            }}
-            className={`opacity-0 group-hover:opacity-100 transition p-1 rounded flex-shrink-0 ${
-              isSelected ? "hover:bg-gray-200/30" : "hover:bg-gray-200"
-            }`}
-            title="Edit tag"
-          >
-            <svg
-              className={`w-4 h-4 ${
-                isSelected ? "text-white" : "text-gray-600"
+        {!tag.uri.startsWith("private-tag:") && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingTag(tag);
+              }}
+              className={`opacity-0 group-hover:opacity-100 transition p-1 rounded flex-shrink-0 ${
+                isSelected ? "hover:bg-gray-200/30" : "hover:bg-gray-200"
               }`}
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
+              title="Edit tag"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-              />
-            </svg>
-          </button>
-          <button
-            type="button"
-            draggable="true"
-            onClick={(e) => {
-              e.stopPropagation();
-            }}
-            onDragStart={(e) => {
-              e.stopPropagation();
-              e.dataTransfer.effectAllowed = "copy";
-              e.dataTransfer.setData("text/plain", tag.value);
-              const listItem = (e.target as HTMLElement).closest("li");
-              if (listItem) {
-                // Set the drag image to the entire tag card
-                e.dataTransfer.setDragImage(listItem, 20, 20);
-                listItem.style.opacity = "0.5";
-              }
-            }}
-            onDragEnd={(e) => {
-              e.stopPropagation();
-              const listItem = (e.target as HTMLElement).closest("li");
-              if (listItem) {
-                listItem.style.opacity = "1";
-              }
-            }}
-            className={`opacity-0 group-hover:opacity-100 transition p-1 rounded cursor-grab active:cursor-grabbing flex-shrink-0 ${
-              isSelected ? "hover:bg-gray-200/30" : "hover:bg-gray-200"
-            }`}
-            title="Drag to bookmark to tag it"
-          >
-            <svg
-              className={`w-4 h-4 ${
-                isSelected ? "text-white" : "text-gray-600"
+              <svg
+                className={`w-4 h-4 ${
+                  isSelected ? "text-white" : "text-gray-600"
+                }`}
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+                />
+              </svg>
+            </button>
+            <button
+              type="button"
+              draggable="true"
+              onClick={(e) => {
+                e.stopPropagation();
+              }}
+              onDragStart={(e) => {
+                e.stopPropagation();
+                e.dataTransfer.effectAllowed = "copy";
+                e.dataTransfer.setData("text/plain", tag.value);
+                const listItem = (e.target as HTMLElement).closest("li");
+                if (listItem) {
+                  // Set the drag image to the entire tag card
+                  e.dataTransfer.setDragImage(listItem, 20, 20);
+                  listItem.style.opacity = "0.5";
+                }
+              }}
+              onDragEnd={(e) => {
+                e.stopPropagation();
+                const listItem = (e.target as HTMLElement).closest("li");
+                if (listItem) {
+                  listItem.style.opacity = "1";
+                }
+              }}
+              className={`opacity-0 group-hover:opacity-100 transition p-1 rounded cursor-grab active:cursor-grabbing flex-shrink-0 ${
+                isSelected ? "hover:bg-gray-200/30" : "hover:bg-gray-200"
               }`}
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
+              title="Drag to bookmark to tag it"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M4 8h16M4 16h16"
-              />
-            </svg>
-          </button>
-        </div>
+              <svg
+                className={`w-4 h-4 ${
+                  isSelected ? "text-white" : "text-gray-600"
+                }`}
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M4 8h16M4 16h16"
+                />
+              </svg>
+            </button>
+          </div>
+        )}
       </li>
     );
   }
@@ -366,6 +372,7 @@ export function TagSidebar() {
               </button>
               <button
                 type="button"
+                disabled={!canShare}
                 onClick={handleShareFiltered}
                 className="px-3 py-1.5 text-xs rounded-lg transition text-white font-medium flex items-center gap-1.5"
                 style={{ backgroundColor: "var(--coral)" }}
@@ -433,6 +440,7 @@ export function TagSidebar() {
               type="button"
               variant="primary"
               size="sm"
+              disabled={!canShare}
               onClick={handleShareFiltered}
               title="Open the shareable collection page"
               fullWidth

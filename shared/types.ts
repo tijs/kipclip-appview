@@ -18,6 +18,8 @@ export interface BookmarkRecord {
 
 // Enriched bookmark with metadata
 export interface EnrichedBookmark extends BookmarkRecord {
+  visibility?: "private" | "public";
+  annotationCid?: string | null;
   uri: string; // AT Protocol URI for this record
   cid: string; // Content ID
   title?: string; // Saved or extracted page title
@@ -70,6 +72,7 @@ export interface UrlMetadata {
 
 // Session info
 export interface SessionInfo {
+  privateBookmarks?: boolean;
   did: string;
   handle: string;
 }

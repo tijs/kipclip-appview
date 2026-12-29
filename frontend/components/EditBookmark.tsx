@@ -1,3 +1,4 @@
+import { useApp } from "../context/AppContext.tsx";
 import { useState } from "react";
 import { useDateFormat } from "../hooks/useDateFormat.ts";
 import type { EnrichedBookmark, EnrichedTag } from "../../shared/types.ts";
@@ -22,6 +23,8 @@ export function EditBookmark({
   onBookmarkDeleted,
   onTagsChanged,
 }: EditBookmarkProps) {
+  const { personal } = useApp();
+  const privateItem = bookmark.visibility === "private";
   const formatDate = useDateFormat();
   const [tags, setTags] = useState<string[]>(bookmark.tags || []);
   const [loading, setLoading] = useState(false);
@@ -39,6 +42,18 @@ export function EditBookmark({
     setError(null);
 
     try {
+      if (privateItem) {
+        const item = {
+          ...bookmark,
+          subject: url.trim(),
+          title: title.trim(),
+          tags,
+          note,
+        };
+        await personal.mutate("edit", item);
+        onBookmarkUpdated(item);
+        return;
+      }
       // Find new tags that don't exist in availableTags (case-insensitive)
       const existingLower = new Set(
         availableTags.map((t) => t.value.toLowerCase()),
@@ -95,6 +110,11 @@ export function EditBookmark({
 
     try {
       const rkey = bookmark.uri.split("/").pop();
+      if (privateItem) {
+        await personal.mutate("delete", { ...bookmark, title, note, tags });
+        onBookmarkDeleted(bookmark.uri);
+        return;
+      }
       const response = await apiDelete(`/api/bookmarks/${rkey}`);
 
       if (!response.ok) {
@@ -126,7 +146,11 @@ export function EditBookmark({
         </div>
 
         <div className="px-6 py-4 space-y-4">
-          {/* Title - Editable */}
+          {personal.enabled && (
+            <p className="text-sm">
+              Visibility: <strong>{privateItem ? "Private" : "Public"}</strong>
+            </p>
+          )}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Title
@@ -156,20 +180,21 @@ export function EditBookmark({
             />
           </div>
 
-          {/* Description - Editable */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Description
-            </label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Enter bookmark description (optional)"
-              rows={3}
-              className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-coral focus:border-transparent outline-none transition resize-y"
-              disabled={loading}
-            />
-          </div>
+          {!privateItem && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Description
+              </label>
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Enter bookmark description (optional)"
+                rows={3}
+                className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-coral focus:border-transparent outline-none transition resize-y"
+                disabled={loading}
+              />
+            </div>
+          )}
 
           {/* Note - Editable */}
           <div>
@@ -206,6 +231,7 @@ export function EditBookmark({
               Tags
             </label>
             <TagInput
+              remember={!privateItem}
               tags={tags}
               onTagsChange={setTags}
               availableTags={availableTags}
