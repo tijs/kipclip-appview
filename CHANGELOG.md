@@ -4,6 +4,18 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-29
+
+### Added
+
+- Selected accounts can try private bookmarks in Settings → Test Lab. Connect a
+  personal Space to save, edit, export and delete private links. Regular saves
+  stay public, and existing bookmarks and shared tag pages are unchanged.
+
+### Fixed
+
+- Sign OAuth token revocation requests when disconnecting private bookmarks.
+
 ## [0.35.3] - 2026-12-22
 
 ### Fixed

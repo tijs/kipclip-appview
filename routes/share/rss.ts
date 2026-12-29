@@ -13,6 +13,7 @@ import {
   assertSafePdsUrl,
   isValidDid,
   paginateListRecordsPublic,
+  publicRepoRecord,
 } from "../../lib/pds-public.ts";
 import { extractRkey } from "../../lib/annotations.ts";
 import { decodeTagsFromUrl } from "../../shared/utils.ts";
@@ -67,12 +68,19 @@ export function registerRssRoutes(app: App<any>): App<any> {
 
       const annotationMap = new Map<string, AnnotationRecord>();
       for (const record of annotationRecords) {
+        if (
+          !publicRepoRecord(record.uri, did, ANNOTATION_COLLECTION) ||
+          record.value?.subject?.startsWith?.("at:space/")
+        ) continue;
         const rkey = extractRkey(record.uri);
         if (rkey) annotationMap.set(rkey, record.value as AnnotationRecord);
       }
 
       const filteredBookmarks = bookmarkRecords
         .filter((record: any) => {
+          if (!publicRepoRecord(record.uri, did, BOOKMARK_COLLECTION)) {
+            return false;
+          }
           const recordTags = record.value?.tags || [];
           return tags.every((tag) => recordTags.includes(tag));
         })

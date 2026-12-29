@@ -1,0 +1,16 @@
+{
+  "lexicon": 1,
+  "id": "com.kipclip.bookmarks",
+  "defs": {
+    "main": {
+      "type": "space",
+      "key": "any",
+      "title": "Bookmarks",
+      "description": "Bookmarks and their optional title and note annotations. The personal key is reserved for the owner's private library.",
+      "collections": [
+        "community.lexicon.bookmarks.bookmark",
+        "com.kipclip.annotation"
+      ]
+    }
+  }
+}

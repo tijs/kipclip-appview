@@ -1,0 +1,296 @@
+import "./test-setup.ts";
+import { assert, assertEquals, assertRejects } from "@std/assert";
+import { l } from "@atproto/lex";
+import { App } from "../lib/http-app.ts";
+import { getBaseUrl, initOAuth } from "../lib/oauth-config.ts";
+import { privateClient, privateScope } from "../lib/private-bookmarks/auth.ts";
+import {
+  PersonalLibrary,
+  PrivateError,
+} from "../lib/private-bookmarks/store.ts";
+import { setTestSessionProvider } from "../lib/session.ts";
+import { registerPrivateBookmarks } from "../routes/api/private-bookmarks.ts";
+import { registerOAuthRoutes } from "../routes/oauth.ts";
+import { BASE_OAUTH_SCOPES } from "../lib/oauth-scopes.ts";
+import { db } from "../lib/db.ts";
+
+const did = "did:plc:privatepilot";
+const space = "at:space/" + did + "/com.kipclip.bookmarks/personal";
+const fields = {
+  subject: "https://private.invalid/secret",
+  tags: ["旅", "art"],
+  title: "Chosen title",
+  note: "Only me",
+};
+
+function fixture() {
+  const rows = new Map<string, any>();
+  let version = 0;
+  let policy = "";
+  const calls: string[] = [];
+  return {
+    did,
+    pdsUrl: "https://pds.invalid",
+    calls,
+    rows,
+    setPolicy(value: string) {
+      policy = value;
+    },
+    makeRequest(method: string, address: string, init?: RequestInit) {
+      const url = new URL(address);
+      assertEquals(url.origin, "https://pds.invalid");
+      assert(url.pathname.startsWith("/xrpc/com.atproto.space."));
+      const name = url.pathname.split(".").pop()!;
+      calls.push(name);
+      const data = method === "GET"
+        ? Object.fromEntries(url.searchParams)
+        : JSON.parse(String(init.body));
+      const answer = (result: unknown, status = 200) =>
+        Promise.resolve(Response.json(result, { status }));
+      if (name === "createSpace") {
+        assertEquals(data, {
+          spaceType: "com.kipclip.bookmarks",
+          skey: "personal",
+          policy: { $type: "com.atproto.personalspace.policy" },
+        });
+        policy = data.policy.$type;
+        return answer({ space });
+      }
+      assertEquals(data.space, space);
+      if (name === "getSpace") {
+        return policy
+          ? answer({ space, policy: { $type: policy } })
+          : answer({ error: "SpaceNotFound" }, 400);
+      }
+      assertEquals(data.repo, did);
+      if (name === "listRecords") {
+        const page = Number(data.cursor ?? 0);
+        const records = [...rows.values()].reverse();
+        return answer({
+          records: records.slice(page, page + 1),
+          cursor: page + 1 < records.length ? String(page + 1) : undefined,
+        });
+      }
+      if (name === "getRecord") {
+        const key = data.collection + "/" + data.rkey;
+        const row = rows.get(key);
+        return row
+          ? answer({ ...row, uri: space + "/" + did + "/" + key })
+          : answer({ error: "RecordNotFound" }, 400);
+      }
+      assertEquals(name, "applyWrites");
+      for (const op of data.writes) {
+        const { collection, rkey, value } = op;
+        const key = collection + "/" + rkey;
+        if (op.$type.endsWith("#delete")) rows.delete(key);
+        else {
+          assertEquals(
+            op.$type,
+            "com.atproto.space.applyWrites#" +
+              (rows.has(key) ? "update" : "create"),
+          );
+          rows.set(key, { collection, rkey, value, cid: String(++version) });
+        }
+      }
+      return answer({});
+    },
+  };
+}
+
+Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-only recovery", async () => {
+  initOAuth(new URL("https://kipclip.test"));
+  const origin = getBaseUrl();
+  const handler = registerPrivateBookmarks(registerOAuthRoutes(new App()))
+    .handler();
+  const call = (action: string, item?: unknown, user = did, from = origin) =>
+    handler(
+      new Request(origin + "/api/private-bookmarks", {
+        method: "POST",
+        headers: { origin: from, "content-type": "application/json" },
+        body: JSON.stringify({ did: user, action, item }),
+      }),
+    );
+  const client = privateClient();
+  const original = {
+    authorize: client.authorize,
+    callback: client.callback,
+    restore: client.restore,
+    signOut: client.signOut,
+  };
+  const owner = fixture();
+  const previous = ["PRIVATE_BOOKMARK_DIDS", "PRIVATE_BOOKMARK_READ_ONLY"].map(
+    (key) => [key, Deno.env.get(key)],
+  );
+  const fetch = globalThis.fetch;
+  let unexpected = 0;
+  try {
+    globalThis.fetch = () => {
+      unexpected++;
+      throw new Error("Unexpected request");
+    };
+    Deno.env.delete("PRIVATE_BOOKMARK_DIDS");
+    Deno.env.delete("PRIVATE_BOOKMARK_READ_ONLY");
+    setTestSessionProvider(() => Promise.resolve({ session: null }));
+    assertEquals((await call("list")).status, 401);
+    setTestSessionProvider(() =>
+      Promise.resolve({ session: { did, handle: "demo.test" } as any })
+    );
+    assertEquals((await call("list")).status, 404);
+    Deno.env.set("PRIVATE_BOOKMARK_DIDS", did);
+    assertEquals((await call("list", null, "did:plc:other")).status, 404);
+    assertEquals(
+      (await call("create", fields, did, "https://other.invalid")).status,
+      403,
+    );
+    const expectDisconnected = async () => {
+      const response = await call("list");
+      assertEquals(response.status, 200);
+      assertEquals(await response.json(), {
+        connected: false,
+        readOnly: false,
+      });
+      assertEquals((await call("create", fields)).status, 403);
+    };
+    await expectDisconnected();
+    const metadata = async (path: string) =>
+      (await handler(new Request(origin + path))).json();
+    assertEquals(
+      (await metadata("/oauth-client-metadata.json")).scope,
+      BASE_OAUTH_SCOPES,
+    );
+    assertEquals(
+      (await metadata("/private-bookmarks-client-metadata.json")).scope,
+      privateScope,
+    );
+    let state = "";
+    client.authorize = (_handle, options) => {
+      state = options!.state!;
+      assertEquals(options!.scope, privateScope);
+      return Promise.resolve(new URL("https://auth.invalid"));
+    };
+    let identity = "did:plc:wrong";
+    client.callback = () =>
+      Promise.resolve({
+        state,
+        session: {
+          did: identity,
+          toJSON: () => ({ did, accessToken: "fixture-secret" }),
+        } as any,
+      });
+    const callback = () =>
+      handler(
+        new Request(
+          origin + "/oauth/callback?iss=https%3A%2F%2Fauth.invalid&state=" +
+            state,
+        ),
+      );
+    await call("connect");
+    assertEquals((await callback()).status, 403);
+    identity = did;
+    await call("connect");
+    assertEquals((await callback()).status, 302);
+    assertEquals((await callback()).status, 403);
+    const stored = await db.execute({
+      sql: "SELECT value FROM private_bookmark_oauth WHERE key=?",
+      args: ["session:" + did],
+    });
+    assertEquals(stored.rows.length, 1);
+    assert(!String(stored.rows[0][0]).includes("fixture-secret"));
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    client.restore = async () => {
+      started.resolve();
+      await release.promise;
+      return owner as any;
+    };
+    const first = call("list");
+    await started.promise;
+    const second = call("list");
+    try {
+      assertEquals((await call("create", fields)).status, 409);
+    } finally {
+      release.resolve();
+    }
+    for (const response of await Promise.all([first, second])) {
+      assertEquals(response.status, 200);
+      assertEquals((await response.json()).bookmarks, []);
+    }
+    assertEquals(owner.calls, ["getSpace"]);
+    client.restore = () => Promise.resolve(owner as any);
+    assertEquals((await (await call("list")).json()).bookmarks, []);
+    assertEquals((await call("create", fields)).status, 200);
+    assertEquals(owner.rows.size, 2);
+    const list = async () => {
+      const res = await call("list");
+      assertEquals(res.headers.get("cache-control"), "private, no-store");
+      return (await res.json()).bookmarks;
+    };
+    const [item] = await list();
+    assert(l.string({ format: "at-uri" }).safeParse(item.uri).success);
+    assertEquals(item.tags, fields.tags);
+    assertEquals(item.note, fields.note);
+    assertEquals(item.title, fields.title);
+    assertEquals(
+      (await call("edit", { ...item, note: "updated" })).status,
+      200,
+    );
+    assertEquals((await call("delete", item)).status, 409);
+    const [updated] = await list();
+    assertEquals(updated.note, "updated");
+    assertEquals(
+      (await call("delete", {
+        ...updated,
+        uri: updated.uri.replace(did, "did:plc:other"),
+      })).status,
+      400,
+    );
+    Deno.env.set("PRIVATE_BOOKMARK_READ_ONLY", "1");
+    assertEquals((await call("delete", updated)).status, 403);
+    assertEquals((await list()).length, 1);
+    Deno.env.delete("PRIVATE_BOOKMARK_READ_ONLY");
+    assertEquals((await call("delete", updated)).status, 200);
+    assertEquals(owner.rows.size, 0);
+    client.signOut = () => Promise.resolve();
+    assertEquals((await call("disconnect")).status, 200);
+    client.restore = original.restore;
+    await expectDisconnected();
+    assertEquals(
+      (await db.execute({
+        sql: "SELECT 1 FROM private_bookmark_oauth WHERE key=?",
+        args: ["session:" + did],
+      })).rows.length,
+      0,
+    );
+    assertEquals(unexpected, 0);
+  } finally {
+    Object.assign(client, original);
+    globalThis.fetch = fetch;
+    setTestSessionProvider(null);
+    for (const [key, value] of previous) {
+      value === undefined ? Deno.env.delete(key) : Deno.env.set(key, value);
+    }
+  }
+});
+
+Deno.test("private writes fail closed for shared policy, revocation and invalid URLs", async () => {
+  const owner = fixture();
+  owner.setPolicy("com.atproto.memberspace.policy");
+  const library = new PersonalLibrary(owner);
+  await assertRejects(() => library.list(), PrivateError);
+  await assertRejects(
+    () => library.mutate("create", fields as any),
+    PrivateError,
+  );
+  await assertRejects(
+    () =>
+      library.mutate(
+        "create",
+        { ...fields, subject: "javascript:void(0)" } as any,
+      ),
+    PrivateError,
+  );
+  assertEquals(owner.calls, ["getSpace", "getSpace"]);
+  owner.makeRequest = () =>
+    Promise.resolve(new Response(null, { status: 403 }));
+  await assertRejects(() => library.list(), PrivateError, "Reconnect");
+});

@@ -103,6 +103,17 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/** Public views must never accept an at:space record, even on a mixed page. */
+export function publicRepoRecord(
+  uri: unknown,
+  did: string,
+  collection: string,
+) {
+  const prefix = "at://" + did + "/" + collection + "/";
+  return typeof uri === "string" && uri.startsWith(prefix) &&
+    /^[a-zA-Z0-9._~:-]+$/.test(uri.slice(prefix.length));
+}
+
 /** Default safety limits for unauthenticated pagination. */
 const DEFAULT_MAX_PAGES = 100; // 100 * 100 records = 10_000 records ceiling
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;

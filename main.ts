@@ -17,6 +17,7 @@ import { captureError } from "./lib/sentry.ts";
 // Route modules
 import { registerAuthRoutes } from "./routes/api/auth.ts";
 import { registerBookmarkRoutes } from "./routes/api/bookmarks.ts";
+import { registerPrivateBookmarks } from "./routes/api/private-bookmarks.ts";
 import { registerComailRoutes } from "./routes/api/comail.ts";
 import { registerReaderRoutes } from "./routes/api/reader.ts";
 import { registerInitialDataRoutes } from "./routes/api/initial-data.ts";
@@ -143,6 +144,7 @@ app = registerAuthRoutes(app);
 
 // Comail mail reader status
 app = registerComailRoutes(app);
+app = registerPrivateBookmarks(app);
 
 // News reader actions
 app = registerReaderRoutes(app);

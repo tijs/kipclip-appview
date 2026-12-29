@@ -1,0 +1,288 @@
+import {
+  buildSpaceUri,
+  DEFAULT_TIMEOUT_MS,
+  parseSpaceRecordUri,
+  type SpaceSession,
+} from "../space-reader.ts";
+import { ANNOTATION_COLLECTION, BOOKMARK_COLLECTION } from "../route-utils.ts";
+import { generateTidForTimestamp } from "../tid.ts";
+import type {
+  PrivateBookmark,
+  PrivateFields,
+} from "../../shared/private-bookmarks.ts";
+
+export const spaceType = "com.kipclip.bookmarks";
+export const spaceKey = "personal";
+const policy = "com.atproto.personalspace.policy";
+const tid = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/;
+
+export class PrivateError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+function checkFields(data: PrivateFields) {
+  if (
+    !data || typeof data.subject !== "string" || data.subject.length > 8192 ||
+    !URL.canParse(data.subject) ||
+    !["http:", "https:"].includes(new URL(data.subject).protocol) ||
+    !Array.isArray(data.tags) || data.tags.length > 100 ||
+    data.tags.some((tag) =>
+      typeof tag !== "string" || !tag.trim() || tag.length > 64
+    ) ||
+    typeof data.title !== "string" || data.title.length > 1000 ||
+    typeof data.note !== "string" || data.note.length > 10000
+  ) {
+    throw new PrivateError(400, "Check the link, title, note and tags.");
+  }
+}
+
+interface Row {
+  rkey: string;
+  collection: string;
+  cid: string;
+  value: Record<string, unknown>;
+}
+
+export class PersonalLibrary {
+  readonly space: string;
+  constructor(private owner: SpaceSession) {
+    this.space = buildSpaceUri(owner.did, spaceType, spaceKey);
+  }
+
+  // The authorised owner reads their own repo directly. No public repo fallback.
+  private async request(
+    method: string,
+    params: Record<string, string>,
+    body?: unknown,
+    expectedError?: string,
+  ) {
+    const url = new URL("/xrpc/com.atproto.space." + method, this.owner.pdsUrl);
+    url.search = new URLSearchParams(params).toString();
+    const res = await this.owner.makeRequest(
+      body ? "POST" : "GET",
+      url.href,
+      body
+        ? {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+        : undefined,
+    );
+    if (res.status === 401 || res.status === 403) {
+      throw new PrivateError(403, "Reconnect private bookmarks to continue.");
+    }
+    const result = await res.json();
+    if (!res.ok) {
+      if (
+        res.status === 400 && expectedError && result.error === expectedError
+      ) return null;
+      if (
+        result.error === "RecordNotFound" ||
+        result.error === "RecordAlreadyExists"
+      ) {
+        throw new PrivateError(
+          409,
+          "The bookmark changed. Refresh and try again.",
+        );
+      }
+      throw new PrivateError(
+        502,
+        "Your account provider could not complete the private request.",
+      );
+    }
+    if (!result || typeof result !== "object") {
+      throw new Error("Invalid Space response");
+    }
+    return result;
+  }
+
+  private async verifySpace(create: boolean) {
+    const params = { space: this.space };
+    let info = await this.request(
+      "getSpace",
+      params,
+      undefined,
+      "SpaceNotFound",
+    );
+    if (!info && create) {
+      await this.request("createSpace", {}, {
+        spaceType,
+        skey: spaceKey,
+        policy: { $type: policy },
+      }, "SpaceAlreadyExists");
+      info = await this.request("getSpace", params);
+    }
+    if (!info) return false;
+    if (info.space !== this.space || info.policy?.$type !== policy) {
+      throw new PrivateError(
+        409,
+        "This Space is not owner-only. Private bookmarks are unavailable.",
+      );
+    }
+    return true;
+  }
+
+  private uri(collection: string, key: string) {
+    return [this.space, this.owner.did, collection, key].join("/");
+  }
+
+  async list(): Promise<PrivateBookmark[]> {
+    // The pinned OAuth client may ignore AbortSignal during token refresh.
+    // Bound the caller's wait and stop pagination even in that case.
+    const controller = new AbortController();
+    let timer: number;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(
+          new PrivateError(
+            504,
+            "Private library timed out. Refresh to try again.",
+          ),
+        );
+      }, DEFAULT_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([this.readPages(controller.signal), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async readPages(signal: AbortSignal): Promise<PrivateBookmark[]> {
+    if (!await this.verifySpace(false)) return [];
+    const bookmarks = new Map<string, Row>();
+    const annotations = new Map<string, Row>();
+    const cursors = new Set<string>();
+    let cursor = "";
+    do {
+      signal.throwIfAborted();
+      const page = await this.request("listRecords", {
+        space: this.space,
+        repo: this.owner.did,
+        limit: "100",
+        ...(cursor ? { cursor } : {}),
+      });
+      if (!Array.isArray(page.records)) throw new Error("Invalid page");
+      for (const row of page.records as Row[]) {
+        if (
+          row.collection !== BOOKMARK_COLLECTION &&
+          row.collection !== ANNOTATION_COLLECTION
+        ) continue;
+        const rows = row.collection === BOOKMARK_COLLECTION
+          ? bookmarks
+          : annotations;
+        if (
+          !tid.test(row.rkey) || !row.cid || !row.value || rows.has(row.rkey)
+        ) throw new Error("Invalid record");
+        rows.set(row.rkey, row);
+      }
+      cursor = page.cursor;
+      if (
+        cursor &&
+        (typeof cursor !== "string" || cursors.has(cursor) ||
+          cursors.size >= 99)
+      ) {
+        throw new PrivateError(
+          502,
+          "Incomplete private library. No partial results were loaded.",
+        );
+      }
+      cursors.add(cursor);
+    } while (cursor);
+    return Array.from(bookmarks.values(), (row) => {
+      const uri = this.uri(BOOKMARK_COLLECTION, row.rkey);
+      const annotation = annotations.get(row.rkey);
+      if (annotation && annotation.value.subject !== uri) {
+        throw new Error("Invalid annotation");
+      }
+      const item = {
+        uri,
+        cid: row.cid,
+        annotationCid: annotation?.cid ?? null,
+        subject: row.value.subject as string,
+        createdAt: row.value.createdAt as string,
+        tags: (row.value.tags ?? []) as string[],
+        title: (annotation?.value.title ?? "") as string,
+        note: (annotation?.value.note ?? "") as string,
+      };
+      checkFields(item);
+      if (typeof item.createdAt !== "string") throw new Error("Invalid date");
+      return item;
+    }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async mutate(action: "create" | "edit" | "delete", item: PrivateBookmark) {
+    if (action !== "delete") checkFields(item);
+    const now = new Date();
+    const ref = parseSpaceRecordUri(item?.uri);
+    const rkey = action === "create" ? generateTidForTimestamp(now) : ref?.rkey;
+    if (
+      !rkey || !tid.test(rkey) ||
+      (action !== "create" && item.uri !== this.uri(BOOKMARK_COLLECTION, rkey))
+    ) throw new PrivateError(400, "Invalid private bookmark.");
+    if (!await this.verifySpace(action === "create")) {
+      throw new PrivateError(409, "Private Space is missing.");
+    }
+    const target = { space: this.space, repo: this.owner.did };
+    let bookmark, annotation;
+    if (action !== "create") {
+      const read = (collection: string) =>
+        this.request(
+          "getRecord",
+          { ...target, collection, rkey },
+          undefined,
+          "RecordNotFound",
+        );
+      bookmark = await read(BOOKMARK_COLLECTION);
+      annotation = await read(ANNOTATION_COLLECTION);
+      if (
+        !bookmark || bookmark.uri !== item.uri || bookmark.cid !== item.cid ||
+        (annotation?.cid ?? null) !== item.annotationCid ||
+        (annotation && annotation.value.subject !== item.uri)
+      ) {
+        throw new PrivateError(
+          409,
+          "This bookmark changed. Refresh before editing.",
+        );
+      }
+    }
+    const createdAt = bookmark?.value.createdAt ?? now.toISOString();
+    const operation = (collection: string, kind: string, value?: unknown) => ({
+      $type: "com.atproto.space.applyWrites#" + kind,
+      collection,
+      rkey,
+      value,
+    });
+    const writes = [];
+    if (action === "delete") {
+      writes.push(operation(BOOKMARK_COLLECTION, "delete"));
+      if (annotation) writes.push(operation(ANNOTATION_COLLECTION, "delete"));
+    } else {
+      writes.push(
+        operation(BOOKMARK_COLLECTION, bookmark ? "update" : "create", {
+          ...bookmark?.value,
+          $type: BOOKMARK_COLLECTION,
+          subject: item.subject,
+          createdAt,
+          tags: item.tags,
+        }),
+      );
+      if (item.title || item.note || annotation) {
+        writes.push(
+          operation(ANNOTATION_COLLECTION, annotation ? "update" : "create", {
+            ...annotation?.value,
+            $type: ANNOTATION_COLLECTION,
+            subject: this.uri(BOOKMARK_COLLECTION, rkey),
+            createdAt: annotation?.value.createdAt ?? createdAt,
+            title: item.title,
+            note: item.note,
+          }),
+        );
+      }
+    }
+    await this.request("applyWrites", {}, { ...target, writes });
+  }
+}

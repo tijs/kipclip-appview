@@ -16,6 +16,7 @@ import {
   mapLimit,
   paginateListRecordsPublic,
   PdsListError,
+  publicRepoRecord,
 } from "../../lib/pds-public.ts";
 import { extractRkey, mapBookmarkRecord } from "../../lib/annotations.ts";
 import { decodeTagsFromUrl } from "../../shared/utils.ts";
@@ -64,6 +65,7 @@ export function registerShareApiRoutes(app: App<any>): App<any> {
       if (mirrorDecision.fromMirror) {
         const all = await listAllBookmarks(did);
         const filtered = all.filter((b) =>
+          publicRepoRecord(b.uri, did, BOOKMARK_COLLECTION) &&
           tags.every((t) => (b.tags ?? []).includes(t))
         );
         const result: SharedBookmarksResponse = {
@@ -93,6 +95,7 @@ export function registerShareApiRoutes(app: App<any>): App<any> {
       );
 
       const matchingRecords = bookmarkRecords.filter((record: any) =>
+        publicRepoRecord(record.uri, did, BOOKMARK_COLLECTION) &&
         tags.every((tag) => (record.value.tags || []).includes(tag))
       );
 
@@ -167,6 +170,10 @@ async function loadAnnotationMap(
         ANNOTATION_COLLECTION,
       );
       for (const record of annotations) {
+        if (
+          !publicRepoRecord(record.uri, did, ANNOTATION_COLLECTION) ||
+          record.value?.subject?.startsWith?.("at:space/")
+        ) continue;
         const rkey = extractRkey(record.uri);
         if (rkey) map.set(rkey, record.value as AnnotationRecord);
       }
@@ -188,7 +195,10 @@ async function loadAnnotationMap(
     ).catch(() => null);
     if (res?.ok) {
       const data = await res.json();
-      if (data?.value) {
+      if (
+        data?.value && publicRepoRecord(data.uri, did, ANNOTATION_COLLECTION) &&
+        !data.value.subject?.startsWith?.("at:space/")
+      ) {
         map.set(rkey, data.value as AnnotationRecord);
       }
     }

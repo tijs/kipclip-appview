@@ -3,6 +3,7 @@
  * Handles login flow and OAuth client metadata.
  */
 
+import { finishPrivate, privateScope } from "../lib/private-bookmarks/auth.ts";
 import { connectMail, finishMail, mailScope } from "../lib/comail/auth.ts";
 import type { App } from "../lib/http-app.ts";
 import { getBaseUrl, getOAuth } from "../lib/oauth-config.ts";
@@ -35,12 +36,16 @@ export function registerOAuthRoutes(app: App<any>): App<any> {
 
   app = app.get("/oauth/callback", async (ctx) => {
     const params = new URL(ctx.req.url).searchParams;
-    if (!params.get("state")?.startsWith("mail-")) {
+    const personal = params.get("state")?.startsWith("private-");
+    if (!personal && !params.get("state")?.startsWith("mail-")) {
       return getOAuth().handleCallback(ctx.req);
     }
     const { session } = await getSessionFromRequest(ctx.req);
     try {
-      if (session && await finishMail(session.did, params)) {
+      if (
+        session &&
+        await (personal ? finishPrivate : finishMail)(session.did, params)
+      ) {
         return new Response(null, {
           status: 302,
           headers: { Location: "/settings#lab" },
@@ -48,25 +53,34 @@ export function registerOAuthRoutes(app: App<any>): App<any> {
       }
     } catch { /* never echo authorization details */ }
     return new Response(
-      "Comail authorization failed. Return to Test Lab and reconnect with the same account.",
+      (personal ? "Private bookmarks" : "Comail") +
+        " authorization failed. Return to Test Lab and reconnect with the same account.",
       { status: 403 },
     );
   });
 
   // OAuth client metadata (required by AT Protocol OAuth)
-  function metadata(mail = false) {
+  function metadata(kind: "mail" | "private" | "base" = "base") {
+    const mail = kind === "mail";
+    const personal = kind === "private";
     if (mail && !comailSpaceType()) return new Response(null, { status: 404 });
     const baseUrl = getBaseUrl();
     return new Response(
       JSON.stringify({
-        client_name: mail ? "kipclip · Comail reader" : "kipclip",
+        client_name: personal
+          ? "kipclip · Private bookmarks"
+          : mail
+          ? "kipclip · Comail reader"
+          : "kipclip",
         client_id: baseUrl +
-          (mail
+          (personal
+            ? "/private-bookmarks-client-metadata.json"
+            : mail
             ? "/comail-client-metadata.json"
             : "/oauth-client-metadata.json"),
         client_uri: baseUrl,
         redirect_uris: [`${baseUrl}/oauth/callback`],
-        scope: mail ? mailScope() : BASE_OAUTH_SCOPES,
+        scope: personal ? privateScope : mail ? mailScope() : BASE_OAUTH_SCOPES,
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         application_type: "web",
@@ -83,6 +97,10 @@ export function registerOAuthRoutes(app: App<any>): App<any> {
     );
   }
   app = app.get("/oauth-client-metadata.json", () => metadata());
-  app = app.get("/comail-client-metadata.json", () => metadata(true));
+  app = app.get("/comail-client-metadata.json", () => metadata("mail"));
+  app = app.get(
+    "/private-bookmarks-client-metadata.json",
+    () => metadata("private"),
+  );
   return app;
 }

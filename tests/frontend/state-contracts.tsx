@@ -1110,3 +1110,56 @@ Deno.test("private suggestions replace the acted-on card in place past the first
     await view.close();
   }
 });
+
+Deno.test("private Test Lab shows owner links without loading previews and clears them on revocation", async () => {
+  const { PrivateBookmarks } = await import(
+    "../../frontend/components/PrivateBookmarks.tsx"
+  );
+  const calls: string[] = [];
+  const view = await mount(
+    (path, init) => {
+      calls.push(path);
+      assertEquals(JSON.parse(String(init?.body)), {
+        did: "did:plc:test",
+        action: "list",
+      });
+      return Promise.resolve(
+        calls.length === 1
+          ? Response.json({
+            connected: true,
+            readOnly: true,
+            bookmarks: [{
+              ...bookmark("secret"),
+              title: "Secret title",
+              note: "Private text",
+            }],
+          })
+          : Response.json({ error: "Reconnect private bookmarks" }, {
+            status: 403,
+          }),
+      );
+    },
+    React.createElement(PrivateBookmarks, { did: "did:plc:test", empty: true }),
+  );
+  try {
+    const rendered = JSON.stringify(view.root.toJSON());
+    assertEquals(rendered.includes("Secret title"), true);
+    assertEquals(rendered.includes("Export JSON"), true);
+    assertEquals(rendered.includes("Save privately"), false);
+    assertEquals(view.root.root.findAllByType("img").length, 0);
+    const refresh = view.root.root.findAllByType("button").find((b: any) =>
+      b.children.includes("Refresh")
+    );
+    await act(async () => {
+      refresh.props.onClick();
+      await Promise.resolve();
+    });
+    assertEquals(
+      JSON.stringify(view.root.toJSON()).includes("Secret title"),
+      false,
+    );
+    assertEquals(calls, ["/api/private-bookmarks", "/api/private-bookmarks"]);
+  } finally {
+    await view.close();
+  }
+});

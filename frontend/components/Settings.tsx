@@ -11,6 +11,7 @@ import { ImportBookmarks } from "./ImportBookmarks.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SettingsSupporter } from "./SettingsSupporter.tsx";
 import { DomainTagSettings } from "./DomainTagSettings.tsx";
+import { PrivateBookmarks } from "./PrivateBookmarks.tsx";
 import { ComailSettings } from "./ComailSettings.tsx";
 import { LearningDataSettings } from "./LearningDataSettings.tsx";
 import type { MergeTagDuplicatesResponse } from "../../shared/types.ts";
@@ -25,7 +26,8 @@ function tabFromHash(hash: string | undefined): SettingsTab {
 }
 
 export function Settings() {
-  const { settings, preferences, updateSettings, updatePreferences } = useApp();
+  const { session, settings, preferences, updateSettings, updatePreferences } =
+    useApp();
   const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
     tabFromHash(globalThis.location?.hash)
   );
@@ -571,28 +573,23 @@ export function Settings() {
       {activeTab === "supporter" && <SettingsSupporter />}
 
       {activeTab === "lab" && (
-        labEnabled
-          ? (
-            <>
-              <section>
-                <h2 className="text-3xl font-bold text-gray-800 mb-3">
-                  Test Lab
-                </h2>
-                <p className="text-gray-700 text-lg">
-                  Experimental features, enabled per account.
-                </p>
-              </section>
-              <ComailSettings />
-              <LearningDataSettings />
-            </>
-          )
-          : hasData
-          ? <LearningDataSettings />
-          : (
-            <p className="text-gray-500 text-sm">
-              No active experiments right now.
+        <>
+          <section>
+            <h2 className="text-3xl font-bold text-gray-800 mb-3">Test Lab</h2>
+            <p className="text-gray-700 text-lg">
+              Experimental features, enabled per account.
             </p>
-          )
+          </section>
+          {session && (
+            <PrivateBookmarks
+              key={session.did}
+              did={session.did}
+              empty={!labEnabled && !hasData}
+            />
+          )}
+          {labEnabled && <ComailSettings />}
+          {(labEnabled || hasData) && <LearningDataSettings />}
+        </>
       )}
     </PageShell>
   );

@@ -23,6 +23,7 @@ const TEST_PDS = "https://test.pds.example";
 const TEST_HANDLE = "sharer.test";
 
 interface BookmarkFixture {
+  uri?: string;
   rkey: string;
   subject: string;
   tags: string[];
@@ -31,7 +32,8 @@ interface BookmarkFixture {
 
 function bookmarkRecord(fx: BookmarkFixture) {
   return {
-    uri: `at://${TEST_DID}/community.lexicon.bookmarks.bookmark/${fx.rkey}`,
+    uri: fx.uri ??
+      `at://${TEST_DID}/community.lexicon.bookmarks.bookmark/${fx.rkey}`,
     cid: `cid-${fx.rkey}`,
     value: {
       $type: "community.lexicon.bookmarks.bookmark",
@@ -417,5 +419,38 @@ Deno.test("GET /api/share - hostile PDS with non-advancing cursor is bounded", a
     }
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+Deno.test("public tag pages and RSS exclude Space records with matching tags and rkeys", async () => {
+  const tags = ["architecture"];
+  const key = "3m22222222222";
+  const restore = installPdsStub([
+    { rkey: key, subject: "https://public.example/article", tags },
+    {
+      rkey: key,
+      subject: "https://hidden.example/secret",
+      tags,
+      uri: "at:space/" + TEST_DID + "/com.kipclip.bookmarks/personal/" +
+        TEST_DID + "/community.lexicon.bookmarks.bookmark/" + key,
+    },
+  ], {
+    annotations: new Map([[key, {
+      subject: "at:space/private",
+      title: "Secret title",
+    }]]),
+  });
+  try {
+    const path = "/share/" + TEST_DID + "/" + encodeTagsForUrl(tags);
+    for (const route of ["/api" + path, path + "/rss"]) {
+      const res = await handler(new Request("https://kipclip.com" + route));
+      const body = await res.text();
+      assertEquals(res.status, 200);
+      assertEquals(body.includes("public.example"), true);
+      assertEquals(body.includes("hidden.example"), false);
+      assertEquals(body.includes("Secret title"), false);
+    }
+  } finally {
+    restore();
   }
 });
