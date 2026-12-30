@@ -5,6 +5,7 @@
  * GET /api/import/:jobId — get current job status.
  */
 
+import { bookmarkDefault } from "../../lib/private-bookmarks/defaults.ts";
 import type { App } from "../../lib/http-app.ts";
 import { parseBookmarkFile } from "../../lib/import-parsers.ts";
 import {
@@ -69,6 +70,13 @@ export function registerImportRoutes(app: App<any>): App<any> {
         await getSessionFromRequest(ctx.req);
       if (!oauthSession) {
         return createAuthErrorResponse(error);
+      }
+      if (await bookmarkDefault(oauthSession.did) === "private") {
+        return Response.json({
+          success: false,
+          error:
+            "Imports currently create public bookmarks. Import is paused while your default is Private.",
+        }, { status: 409 });
       }
 
       if (!(await isUserSupporter(oauthSession))) {
@@ -219,6 +227,13 @@ export function registerImportRoutes(app: App<any>): App<any> {
         await getSessionFromRequest(ctx.req);
       if (!oauthSession) {
         return createAuthErrorResponse(error);
+      }
+      if (await bookmarkDefault(oauthSession.did) === "private") {
+        return Response.json({
+          success: false,
+          error:
+            "Imports currently create public bookmarks. Import is paused while your default is Private.",
+        }, { status: 409 });
       }
 
       const { jobId } = ctx.params;

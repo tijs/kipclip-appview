@@ -1,4 +1,4 @@
-import { VisibilityField } from "./VisibilityField.tsx";
+import { useSaveVisibility, VisibilityField } from "./VisibilityField.tsx";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import type { EnrichedBookmark, EnrichedTag } from "../../shared/types.ts";
@@ -25,9 +25,7 @@ export function AddBookmark({
   onTagsChanged,
 }: AddBookmarkProps) {
   const { bookmarks, personal, libraryTags } = useApp();
-  const [privateSave, setPrivateSave] = useState(
-    personal.enabled && personal.filter === "private",
-  );
+  const { privateSave, setPrivateSave, publicOverride } = useSaveVisibility();
   const [note, setNote] = useState("");
   const blocked = privateSave && (!personal.connected || personal.readOnly);
   const [url, setUrl] = useState("");
@@ -62,6 +60,7 @@ export function AddBookmark({
         return;
       }
       const response = await apiPost("/api/bookmarks", {
+        ...publicOverride,
         url: url.trim(),
         title: title.trim(),
         tags,

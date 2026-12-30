@@ -47,6 +47,8 @@ export interface AnnotationRecord {
 export const BOOKMARK_TITLE_MAX_LENGTH = 1000;
 
 export interface AddBookmarkRequest {
+  visibility?: "public";
+  did?: string;
   url: string;
   title?: string;
   tags?: string[];
@@ -73,6 +75,7 @@ export interface UrlMetadata {
 // Session info
 export interface SessionInfo {
   privateBookmarks?: boolean;
+  bookmarkDefault?: "private" | "public";
   did: string;
   handle: string;
 }

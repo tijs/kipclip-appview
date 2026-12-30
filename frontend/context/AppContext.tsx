@@ -291,7 +291,11 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [session, setSessionRaw] = useState<SessionInfo | null>(null);
-  const personal = usePrivateLibrary(session);
+  const personal = usePrivateLibrary(session, (did, bookmarkDefault) => {
+    if (
+      sessionRef.current?.did === did && sessionRef.current.privateBookmarks
+    ) setSession({ ...sessionRef.current, bookmarkDefault });
+  });
   const [bookmarks, setBookmarks] = useState<EnrichedBookmark[]>([]);
   const [tags, setTagsRaw] = useState<EnrichedTag[]>([]);
   const sortTags = (t: EnrichedTag[]) =>

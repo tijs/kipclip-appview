@@ -99,6 +99,7 @@ export function App() {
         setSession({
           did: data.did,
           handle: data.handle,
+          bookmarkDefault: data.bookmarkDefault,
           privateBookmarks: data.privateBookmarks === true &&
             !globalThis.location.pathname.startsWith("/share/"),
         });

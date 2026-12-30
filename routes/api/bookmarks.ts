@@ -4,6 +4,7 @@
  * Enrichment metadata and notes are stored in annotation sidecar records.
  */
 
+import { allowPublicSave } from "../../lib/private-bookmarks/defaults.ts";
 import { exportBookmarksHtml } from "../../lib/bookmark-export.ts";
 import type { SessionInterface } from "@tijs/atproto-oauth";
 import type { App } from "../../lib/http-app.ts";
@@ -214,6 +215,13 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
         return createAuthErrorResponse(error);
       }
 
+      const body: AddBookmarkRequest = await ctx.req.json();
+      if (!await allowPublicSave(oauthSession.did, body)) {
+        return Response.json({
+          error:
+            "Bookmark not saved. Reload Kipclip to check your default or explicitly choose Public.",
+        }, { status: 409 });
+      }
       // Auto-enroll on write so users who land via /save (skipping
       // /api/initial-data) still get tracked in TAP + mirrored. Without
       // this, bookmarks created by an untracked DID live on the PDS but
@@ -221,7 +229,6 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
       // once the mirror gate opens. See: tangled.org/tijs.org/kipclip-appview/issues/1
       autoEnrollIfNeeded(oauthSession.did, oauthSession.pdsUrl ?? "");
 
-      const body: AddBookmarkRequest = await ctx.req.json();
       if (!body.url) {
         return Response.json({ error: "URL is required" }, { status: 400 });
       }

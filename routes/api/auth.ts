@@ -3,6 +3,7 @@
  * Handles session management.
  */
 
+import { bookmarkDefault } from "../../lib/private-bookmarks/defaults.ts";
 import { privateAccess } from "../../lib/private-bookmarks/auth.ts";
 import type { App } from "../../lib/http-app.ts";
 import { getOAuth } from "../../lib/oauth-config.ts";
@@ -30,9 +31,13 @@ export function registerAuthRoutes(app: App<any>): App<any> {
       did: result.session.did,
       handle: result.session.handle,
       ...(privateAccess(result.session.did) !== "off"
-        ? { privateBookmarks: true }
+        ? {
+          privateBookmarks: true,
+          bookmarkDefault: await bookmarkDefault(result.session.did),
+        }
         : {}),
     });
+    response.headers.set("Cache-Control", "private, no-store");
     if (result.setCookieHeader) {
       response.headers.set("Set-Cookie", result.setCookieHeader);
     }

@@ -32,7 +32,7 @@ export function ImportBookmarks() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { loadInitialData, isSupporter } = useApp();
+  const { loadInitialData, isSupporter, personal } = useApp();
 
   async function refreshLibrary() {
     setRefreshError(false);
@@ -172,6 +172,17 @@ export function ImportBookmarks() {
   const isProcessing = importState.status === "preparing" ||
     importState.status === "importing";
 
+  if (personal.bookmarkDefault === "private") {
+    return (
+      <section>
+        <h2 className="text-3xl font-bold mb-3">Import Bookmarks</h2>
+        <p>
+          Imports currently create public bookmarks. Import is paused while your
+          default is Private.
+        </p>
+      </section>
+    );
+  }
   if (!isSupporter) {
     return (
       <div className="space-y-8">

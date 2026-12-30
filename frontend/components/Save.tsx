@@ -1,6 +1,6 @@
 import { useApp } from "../context/AppContext.tsx";
 import { normalizeUrlForMatching } from "../../shared/url-utils.ts";
-import { VisibilityField } from "./VisibilityField.tsx";
+import { useSaveVisibility, VisibilityField } from "./VisibilityField.tsx";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type {
@@ -19,9 +19,7 @@ export function Save() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [privateSave, setPrivateSave] = useState(
-    personal.enabled && personal.filter === "private",
-  );
+  const { privateSave, setPrivateSave, publicOverride } = useSaveVisibility();
   const [note, setNote] = useState("");
   const blocked = privateSave && (!personal.connected || personal.readOnly);
   const [url, setUrl] = useState("");
@@ -78,7 +76,12 @@ export function Save() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ url: url.trim(), title: title.trim(), tags }),
+        body: JSON.stringify({
+          url: url.trim(),
+          title: title.trim(),
+          tags,
+          ...publicOverride,
+        }),
       });
 
       // If session expired, redirect to login with current page

@@ -1282,3 +1282,108 @@ Deno.test("Add keeps a private draft private when authorization expires", async 
     await view.close();
   }
 });
+
+Deno.test("pilot saves its default separately and a deliberate public override applies only once", async () => {
+  const { PrivateBookmarks } = await import(
+    "../../frontend/components/PrivateBookmarks.tsx"
+  );
+  const { AddBookmark } = await import(
+    "../../frontend/components/AddBookmark.tsx"
+  );
+  const did = "did:plc:default";
+  const writes: unknown[] = [];
+  function Fixture() {
+    const { session } = useApp();
+    const [open, setOpen] = React.useState(false);
+    if (!session) return null;
+    return open
+      ? (
+        <AddBookmark
+          availableTags={[]}
+          onClose={() => setOpen(false)}
+          onBookmarkAdded={() => setOpen(false)}
+        />
+      )
+      : (
+        <>
+          <PrivateBookmarks empty={false} />
+          <button type="button" id="open" onClick={() => setOpen(true)}>
+            Add
+          </button>
+        </>
+      );
+  }
+  const view = await mount((path, init) => {
+    if (path === "/api/preferences/domain-tags") {
+      return Promise.resolve(Response.json({ rules: [] }));
+    }
+    const body = JSON.parse(String(init?.body));
+    if (path === "/api/private-bookmarks" && body.action === "list") {
+      return Promise.resolve(
+        Response.json({ connected: true, readOnly: false, bookmarks: [] }),
+      );
+    }
+    writes.push([path, body]);
+    return Promise.resolve(
+      Response.json({
+        bookmarkDefault: body.item,
+        saved: true,
+        bookmark: bookmark("public"),
+      }),
+    );
+  }, React.createElement(Fixture));
+  try {
+    await act(() =>
+      view.api.setSession({
+        did,
+        handle: "test",
+        privateBookmarks: true,
+        bookmarkDefault: "public",
+      })
+    );
+    const root = view.root.root;
+    const radio = (name: string, index: number) =>
+      root.findAllByProps({ name })[index].props;
+    await act(() => radio("bookmark-default", 1).onChange());
+    assertEquals(radio("bookmark-default", 1).checked, true);
+    const url = "https://example.test/choice";
+    for (const override of [true, false]) {
+      await act(() => root.findByProps({ id: "open" }).props.onClick());
+      assertEquals(radio("visibility", 1).checked, true);
+      if (override) await act(() => radio("visibility", 0).onChange());
+      await act(() =>
+        root.findByProps({ id: "url" }).props.onChange({
+          target: { value: url },
+        })
+      );
+      await act(() =>
+        root.findByType("form").props.onSubmit({ preventDefault() {} })
+      );
+    }
+    assertEquals(writes, [
+      ["/api/private-bookmarks", {
+        did,
+        action: "setDefault",
+        item: "private",
+      }],
+      ["/api/bookmarks", {
+        did,
+        visibility: "public",
+        url,
+        title: "",
+        tags: [],
+      }],
+      ["/api/private-bookmarks", {
+        did,
+        action: "create",
+        item: { subject: url, title: "", tags: [], note: "" },
+      }],
+    ]);
+    await act(() =>
+      view.api.setSession({ did: "did:plc:other", handle: "other" })
+    );
+    assertEquals(root.findAllByProps({ name: "bookmark-default" }).length, 0);
+  } finally {
+    await view.close();
+  }
+});

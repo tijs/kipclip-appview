@@ -1,5 +1,6 @@
 /** One scheduled, consent-bound ranking batch. Defaults to private shadow mode. */
 import "../runtime/deno/install.ts";
+import { bookmarkDefault } from "../lib/private-bookmarks/defaults.ts";
 import { READER_MODEL } from "../lib/reader/progress.ts";
 import { getOAuth, initOAuth } from "../lib/oauth-config.ts";
 import { comailReaderEnabledFor, comailSpaceType } from "../lib/comail.ts";
@@ -272,7 +273,7 @@ async function run(did: string, token: string) {
   const precision = await gatePrecision(db, did, { modelId });
   if (
     live && config.publicSave && samples.length >= MIN_CALIBRATION_SAMPLES &&
-    precision.targetMet
+    precision.targetMet && await bookmarkDefault(did) === "public"
   ) {
     const session = await getOAuth().sessions.getOAuthSession(did);
     if (session.did !== did) throw new Error("Session mismatch");

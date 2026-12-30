@@ -52,6 +52,44 @@ export function PrivateBookmarks({ empty }: { empty: boolean; key?: string }) {
       {personal.readOnly && !personal.error && (
         <p>Private bookmarks are read-only.</p>
       )}
+      <fieldset
+        disabled={busy || personal.loading ||
+          (personal.readOnly && !personal.error)}
+        className="space-y-2"
+      >
+        <legend className="font-medium">
+          Default visibility for new bookmarks
+        </legend>
+        {(["public", "private"] as const).map((value) => (
+          <label key={value} className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              name="bookmark-default"
+              className="mt-1"
+              checked={personal.bookmarkDefault === value}
+              disabled={value === "private" &&
+                (!personal.connected || personal.readOnly)}
+              onChange={() =>
+                void run(() =>
+                  personal.setDefault(value)
+                )}
+            />
+            {value === "public"
+              ? "Public — Anyone can read them, including apps like Semble."
+              : "Private — Only you and apps you authorise can read them."}
+          </label>
+        ))}
+        <p className="text-sm text-gray-600">
+          This applies across devices when you open Kipclip. You can choose
+          differently for one bookmark. Existing bookmarks stay as they are.
+        </p>
+        {personal.bookmarkDefault === "private" && (
+          <p className="text-sm">
+            Imports are paused because they create public bookmarks. If you
+            disconnect, you’ll need to reconnect or choose Public to save.
+          </p>
+        )}
+      </fieldset>
       <div className="flex flex-wrap gap-2">
         {!personal.connected && !personal.readOnly && (
           <button

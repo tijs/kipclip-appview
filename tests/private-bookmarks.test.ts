@@ -12,7 +12,13 @@ import { setTestSessionProvider } from "../lib/session.ts";
 import { registerPrivateBookmarks } from "../routes/api/private-bookmarks.ts";
 import { registerOAuthRoutes } from "../routes/oauth.ts";
 import { BASE_OAUTH_SCOPES } from "../lib/oauth-scopes.ts";
-import { db } from "../lib/db.ts";
+import { db, initializeTables } from "../lib/db.ts";
+import {
+  allowPublicSave,
+  bookmarkDefault,
+} from "../lib/private-bookmarks/defaults.ts";
+import { registerBookmarkRoutes } from "../routes/api/bookmarks.ts";
+import { registerImportRoutes } from "../routes/api/import.ts";
 
 const did = "did:plc:privatepilot";
 const space = "at:space/" + did + "/com.kipclip.bookmarks/personal";
@@ -100,6 +106,7 @@ function fixture() {
 Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-only recovery", async () => {
   initOAuth(new URL("https://kipclip.test"));
   const origin = getBaseUrl();
+  await initializeTables();
   const handler = registerPrivateBookmarks(registerOAuthRoutes(new App()))
     .handler();
   const call = (action: string, item?: unknown, user = did, from = origin) =>
@@ -136,6 +143,7 @@ Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-
       Promise.resolve({ session: { did, handle: "demo.test" } as any })
     );
     assertEquals((await call("list")).status, 404);
+    assertEquals((await call("setDefault", "private")).status, 404);
     Deno.env.set("PRIVATE_BOOKMARK_DIDS", did);
     assertEquals((await call("list", null, "did:plc:other")).status, 404);
     assertEquals(
@@ -217,6 +225,48 @@ Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-
     }
     assertEquals(owner.calls, ["getSpace"]);
     client.restore = () => Promise.resolve(owner as any);
+    assertEquals(await bookmarkDefault(did), "public");
+    assertEquals((await call("setDefault", "invalid")).status, 400);
+    assertEquals(
+      (await call("setDefault", "private", "did:plc:other")).status,
+      404,
+    );
+    assertEquals((await call("setDefault", "private")).status, 200);
+    assertEquals(await bookmarkDefault(did), "private");
+    assertEquals(await bookmarkDefault("did:plc:other"), "public");
+    assertEquals(
+      await allowPublicSave(did, { visibility: "public", did }),
+      true,
+    );
+    assertEquals(
+      await allowPublicSave(did, {
+        visibility: "public",
+        did: "did:plc:other",
+      }),
+      false,
+    );
+    assertEquals(
+      await allowPublicSave(did, { visibility: "private", did }),
+      false,
+    );
+    const legacy = registerBookmarkRoutes(registerImportRoutes(new App()))
+      .handler();
+    for (
+      const path of [
+        "/api/bookmarks",
+        "/api/import",
+        "/api/import/example/process",
+      ]
+    ) {
+      const response = await legacy(
+        new Request(origin + path, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({ url: fields.subject }),
+        }),
+      );
+      assertEquals(response.status, 409);
+    }
     assertEquals((await (await call("list")).json()).bookmarks, []);
     assertEquals((await call("create", fields)).status, 200);
     assertEquals(owner.rows.size, 2);
@@ -254,6 +304,10 @@ Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-
     assertEquals((await call("disconnect")).status, 200);
     client.restore = original.restore;
     await expectDisconnected();
+    assertEquals(await bookmarkDefault(did), "private");
+    assertEquals((await call("setDefault", "private")).status, 403);
+    assertEquals((await call("setDefault", "public")).status, 200);
+    assertEquals(await allowPublicSave(did, {}), true);
     assertEquals(
       (await db.execute({
         sql: "SELECT 1 FROM private_bookmark_oauth WHERE key=?",

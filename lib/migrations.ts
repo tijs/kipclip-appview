@@ -163,6 +163,12 @@ const NON_MIRROR_MIGRATIONS: Array<{
       "CREATE TRIGGER IF NOT EXISTS reader_discovery AFTER INSERT ON reader_suggestions WHEN NOT EXISTS (SELECT 1 FROM reader_discoveries WHERE did=NEW.did AND article_url=NEW.article_url) BEGIN INSERT INTO reader_discoveries(did,article_url) VALUES(NEW.did,NEW.article_url); END",
     ],
   },
+  {
+    version: "026",
+    description: "Account default for private bookmark saves",
+    sql:
+      "CREATE TABLE IF NOT EXISTS private_bookmark_defaults (did TEXT PRIMARY KEY NOT NULL)",
+  },
 ];
 
 // Combined list applied to the primary db.

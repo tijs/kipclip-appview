@@ -4,6 +4,16 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-30
+
+### Added
+
+- Pilot accounts can choose a default visibility in Settings → Test Lab. The
+  choice applies across devices when you open Kipclip. You can override it for
+  one save without changing existing bookmarks.
+- With Private as the default, Kipclip pauses public imports and automatic
+  reader saves and rejects implicit public saves from older clients.
+
 ## [0.37.0] - 2026-12-29
 
 ### Changed

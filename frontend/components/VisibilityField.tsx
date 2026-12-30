@@ -1,4 +1,27 @@
+import { useState } from "react";
 import { useApp } from "../context/AppContext.tsx";
+
+// Freeze the initial choice for this draft. Only an intentional switch to
+// Public may override a newer private default on another device.
+export function useSaveVisibility() {
+  const { personal, session } = useApp();
+  const [privateSave, setPrivate] = useState(
+    personal.enabled &&
+      (personal.bookmarkDefault === "private" || personal.filter === "private"),
+  );
+  const [explicitPublic, setExplicitPublic] = useState(false);
+  function setPrivateSave(value: boolean) {
+    setPrivate(value);
+    setExplicitPublic(!value);
+  }
+  return {
+    privateSave,
+    setPrivateSave,
+    publicOverride: explicitPublic
+      ? { did: session?.did, visibility: "public" as const }
+      : {},
+  };
+}
 
 export function VisibilityField(
   { privateSave, change, disabled }: {

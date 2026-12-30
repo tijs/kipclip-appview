@@ -1,3 +1,4 @@
+import { setBookmarkDefault } from "../../lib/private-bookmarks/defaults.ts";
 import {
   RefreshTokenExpiredError,
   RefreshTokenRevokedError,
@@ -68,6 +69,16 @@ export function registerPrivateBookmarks(app: App<any>) {
     }
     if (action !== "list") busy.add(did);
     try {
+      if (action === "setDefault") {
+        if (item !== "public" && item !== "private") {
+          return reply({ error: "Choose Public or Private." }, 400);
+        }
+        if (item === "private" && !(await restoreLibrary(did))) {
+          return reply({ error: "Connect private bookmarks first." }, 403);
+        }
+        await setBookmarkDefault(did, item);
+        return reply({ bookmarkDefault: item });
+      }
       if (action === "connect") {
         return reply({ url: (await connectPrivate(did, session.handle)).href });
       }

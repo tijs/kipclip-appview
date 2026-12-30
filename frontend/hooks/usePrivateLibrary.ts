@@ -17,25 +17,31 @@ type Snapshot = {
 const empty: PrivateBookmark[] = [];
 
 // Space data lives only in this owner's React state, never the public cache.
-export function usePrivateLibrary(session: SessionInfo | null) {
+export function usePrivateLibrary(
+  session: SessionInfo | null,
+  onDefault: (did: string, value: "private" | "public") => void,
+) {
   const did = session?.privateBookmarks ? session.did : undefined;
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [filter, setFilter] = useState<Visibility>("all");
   const generation = useRef(0);
   const current = did && snapshot?.did === did ? snapshot : undefined;
-  const request = useCallback(async (action: string, item?: PrivateFields) => {
-    if (!did) throw new Error("Private bookmarks are unavailable.");
-    const response = await apiPost("/api/private-bookmarks", {
-      did,
-      action,
-      item,
-    });
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || "Private bookmarks are unavailable.");
-    }
-    return result;
-  }, [did]);
+  const request = useCallback(
+    async (action: string, item?: PrivateFields | "private" | "public") => {
+      if (!did) throw new Error("Private bookmarks are unavailable.");
+      const response = await apiPost("/api/private-bookmarks", {
+        did,
+        action,
+        item,
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || "Private bookmarks are unavailable.");
+      }
+      return result;
+    },
+    [did],
+  );
 
   const refresh = useCallback(async () => {
     if (!did) return;
@@ -99,6 +105,14 @@ export function usePrivateLibrary(session: SessionInfo | null) {
       throw error;
     }
   }
+  async function setDefault(value: "private" | "public") {
+    if (!did) return;
+    const result = await request("setDefault", value);
+    if (result.bookmarkDefault !== value) {
+      throw new Error("Could not confirm your default. Reload Kipclip.");
+    }
+    onDefault(did, value);
+  }
   async function disconnect() {
     generation.current++;
     await request("disconnect");
@@ -113,6 +127,10 @@ export function usePrivateLibrary(session: SessionInfo | null) {
   }
   return {
     enabled: !!did,
+    bookmarkDefault: did
+      ? session?.bookmarkDefault ?? "public"
+      : "public" as const,
+    setDefault,
     connected: !!current?.connected,
     readOnly: current?.readOnly,
     loading: !!did && !current,
