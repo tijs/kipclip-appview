@@ -4,6 +4,15 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-30
+
+### Added
+
+- Pilot accounts can choose Public or Private when saving a reader suggestion
+  for later. The dialog uses your bookmark default, and you can override it for
+  one article. If you already saved the link privately, Kipclip keeps your notes
+  and tags and adds the reading-list tag.
+
 ## [0.38.1] - 2026-12-30
 
 ### Changed

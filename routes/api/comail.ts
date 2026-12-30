@@ -7,7 +7,12 @@
  */
 import { getBaseUrl } from "../../lib/oauth-config.ts";
 import { readerProgress } from "../../lib/reader/progress.ts";
-import { saveSuggestion } from "../../lib/reader/manual-save.ts";
+import { withPrivateWriter } from "./private-bookmarks.ts";
+import { PrivateError } from "../../lib/private-bookmarks/store.ts";
+import {
+  savePrivateSuggestion,
+  saveSuggestion,
+} from "../../lib/reader/manual-save.ts";
 import { ReaderActionError } from "../../lib/reader/actions.ts";
 import { validRating } from "../../shared/reader-contract.ts";
 import { disconnectMail, mailSession } from "../../lib/comail/auth.ts";
@@ -40,6 +45,8 @@ import {
   parseSpaceUri,
 } from "../../lib/space-reader.ts";
 
+// Prevent concurrent confirmations of the same suggestion in two audiences.
+const savingSuggestions = new Set<string>();
 const CONNECTION_TIMEOUT_MS = 5_000;
 
 export function registerComailRoutes(app: App<any>): App<any> {
@@ -101,9 +108,28 @@ export function registerComailRoutes(app: App<any>): App<any> {
     if (
       !Number.isSafeInteger(body?.id) || typeof body.rankedAt !== "string" ||
       typeof body.url !== "string" || typeof body.tag !== "string" ||
-      body.confirmPublic !== true
+      (body.did !== undefined && body.did !== session.did) ||
+      !(body.visibility === "private"
+        ? body.did === session.did && body.confirmPublic === false
+        : (body.visibility === undefined || body.visibility === "public") &&
+          body.confirmPublic === true)
     ) return new Response(null, { status: 400 });
+    const key = session.did + "/" + body.id;
+    if (savingSuggestions.has(key)) return new Response(null, { status: 409 });
+    savingSuggestions.add(key);
     try {
+      if (body.visibility === "private") {
+        await withPrivateWriter(
+          session.did,
+          (library) => savePrivateSuggestion(session.did, library, body),
+        );
+        return setSessionCookie(
+          Response.json({ saved: true, visibility: "private" }, {
+            headers: { "Cache-Control": "private, no-store" },
+          }),
+          setCookieHeader,
+        );
+      }
       const bookmark = await saveSuggestion(session, body);
       if (!bookmark) throw Error();
       return setSessionCookie(
@@ -114,10 +140,14 @@ export function registerComailRoutes(app: App<any>): App<any> {
       );
     } catch (error) {
       return new Response(null, {
-        status: error instanceof ReaderActionError && error.code === "conflict"
+        status: error instanceof PrivateError
+          ? error.status
+          : error instanceof ReaderActionError && error.code === "conflict"
           ? 409
           : 503,
       });
+    } finally {
+      savingSuggestions.delete(key);
     }
   });
   app = app.get("/api/comail/connection", async (ctx) => {

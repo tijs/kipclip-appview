@@ -457,9 +457,7 @@ export function ReadingList() {
     return (
       <div className="flex flex-col flex-1 px-4 py-8 md:overflow-y-auto">
         <VisibilityFilters />
-        {readerEnabled && personal.filter !== "private" && (
-          <ReaderSuggestions />
-        )}
+        {readerEnabled && <ReaderSuggestions />}
         <ReadingListEmpty tagName={preferences.readingListTag} />
       </div>
     );
@@ -471,9 +469,7 @@ export function ReadingList() {
       <main className="flex-1 px-4 py-8 md:overflow-y-auto">
         <div className="max-w-3xl mx-auto">
           <VisibilityFilters />
-          {readerEnabled && personal.filter !== "private" && (
-            <ReaderSuggestions />
-          )}
+          {readerEnabled && <ReaderSuggestions />}
           {/* Desktop header with search */}
           <div className="hidden md:block mb-6">
             <div className="flex items-center justify-between mb-4">

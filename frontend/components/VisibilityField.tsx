@@ -1,14 +1,17 @@
 import { useState } from "react";
 import { useApp } from "../context/AppContext.tsx";
 
+export function useInitialPrivateSave() {
+  const { personal } = useApp();
+  return personal.enabled &&
+    (personal.bookmarkDefault === "private" || personal.filter === "private");
+}
+
 // Freeze the initial choice for this draft. Only an intentional switch to
 // Public may override a newer private default on another device.
 export function useSaveVisibility() {
-  const { personal, session } = useApp();
-  const [privateSave, setPrivate] = useState(
-    personal.enabled &&
-      (personal.bookmarkDefault === "private" || personal.filter === "private"),
-  );
+  const { session } = useApp();
+  const [privateSave, setPrivate] = useState(useInitialPrivateSave());
   const [explicitPublic, setExplicitPublic] = useState(false);
   function setPrivateSave(value: boolean) {
     setPrivate(value);

@@ -1,3 +1,4 @@
+import { useInitialPrivateSave, VisibilityField } from "./VisibilityField.tsx";
 import { useApp } from "../context/AppContext.tsx";
 import { useEffect, useRef, useState } from "react";
 import { apiGet, apiPost } from "../utils/api.ts";
@@ -32,7 +33,10 @@ function refill(previous: Suggestion[], ranked: Suggestion[]) {
 }
 
 export function ReaderSuggestions() {
-  const { preferences, addBookmark } = useApp();
+  const { preferences, addBookmark, personal, session } = useApp();
+  const defaultPrivate = useInitialPrivateSave();
+  const [privateSave, setPrivateSave] = useState(false);
+  const blocked = privateSave && (!personal.connected || personal.readOnly);
   const [saving, setSaving] = useState(false);
   const [saveItem, setSaveItem] = useState<Suggestion | null>(null);
   const [saveError, setSaveError] = useState("");
@@ -46,7 +50,7 @@ export function ReaderSuggestions() {
     return () => el.close();
   }, [saveItem]);
   async function save() {
-    if (!saveItem || pending.current) return;
+    if (!saveItem || pending.current || blocked) return;
     pending.current = true;
     setSaving(true);
     setSaveError("");
@@ -56,8 +60,21 @@ export function ReaderSuggestions() {
         rankedAt: saveItem.rankedAt,
         url: saveItem.url,
         tag,
-        confirmPublic: true,
+        ...(personal.enabled
+          ? {
+            visibility: privateSave ? "private" : "public",
+            did: session?.did,
+          }
+          : {}),
+        confirmPublic: !privateSave,
       });
+      if (privateSave && response.status === 403) {
+        setSaveError(
+          "Private saving is unavailable. Check your connection and try again.",
+        );
+        await personal.refresh();
+        return;
+      }
       if (response.status === 409) {
         setSaveError(
           "This suggestion or reading list has changed. Close and refresh before trying again.",
@@ -65,9 +82,16 @@ export function ReaderSuggestions() {
         return;
       }
       if (!response.ok) throw Error();
-      const { bookmark } = await response.json();
-      if (!bookmark?.uri) throw Error();
-      addBookmark(bookmark);
+      const result = await response.json();
+      if (privateSave) {
+        if (!result.saved || result.visibility !== "private") throw Error();
+        await personal.refresh();
+        if (personal.filter === "public") personal.setFilter("all");
+      } else {
+        if (!result.bookmark?.uri?.startsWith("at://")) throw Error();
+        addBookmark(result.bookmark);
+        if (personal.filter === "private") personal.setFilter("all");
+      }
       consume(saveItem.url);
       setSaveItem(null);
       toast("Saved to your reading list");
@@ -172,6 +196,7 @@ export function ReaderSuggestions() {
                       className="px-2 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 rounded-lg"
                       onClick={() => {
                         setSaveError("");
+                        setPrivateSave(defaultPrivate);
                         setSaveItem(item);
                       }}
                     >
@@ -216,10 +241,30 @@ export function ReaderSuggestions() {
             <h3 id="reader-save-title" className="font-semibold text-lg">
               Save to your reading list?
             </h3>
+            <VisibilityField
+              privateSave={privateSave}
+              disabled={saving}
+              change={(value) => {
+                setPrivateSave(value);
+                setSaveError("");
+              }}
+            />
             <p id="reader-save-description" className="text-sm text-gray-700">
-              This URL and the <strong>{tag}</strong>{" "}
-              tag will be public on your AT Protocol account. Your newsletter
-              and ratings stay private.
+              {privateSave
+                ? (
+                  <>
+                    Kipclip will save this link with the <strong>{tag}</strong>
+                    {" "}
+                    tag in your private Space.
+                  </>
+                )
+                : (
+                  <>
+                    This URL and the <strong>{tag}</strong>{" "}
+                    tag will be public on your AT Protocol account. Your
+                    newsletter and ratings stay private.
+                  </>
+                )}
             </p>
             <p
               dir="ltr"
@@ -241,11 +286,15 @@ export function ReaderSuggestions() {
               </button>
               <button
                 type="button"
-                disabled={saving}
-                className="px-4 py-3 rounded-lg bg-gray-900 text-white text-sm font-medium"
+                disabled={saving || blocked}
+                className="px-4 py-3 rounded-lg bg-gray-900 text-white text-sm font-medium disabled:opacity-50"
                 onClick={save}
               >
-                {saving ? "Saving…" : "Save public bookmark"}
+                {saving
+                  ? "Saving…"
+                  : privateSave
+                  ? "Save privately"
+                  : "Save public bookmark"}
               </button>
             </div>
           </div>

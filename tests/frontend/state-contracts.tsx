@@ -1387,3 +1387,97 @@ Deno.test("pilot saves its default separately and a deliberate public override a
     await view.close();
   }
 });
+
+Deno.test("reader defaults to private on each dialog and retries without adding a public bookmark", async () => {
+  const { ReaderSuggestions } = await import(
+    "../../frontend/components/ReaderSuggestions.tsx"
+  );
+  const did = "did:plc:test";
+  const item = {
+    id: 1,
+    title: "News",
+    url: "https://story.test/post",
+    rankedAt: "2026-12-30T12:00:00Z",
+  };
+  const writes: unknown[] = [];
+  let saved = false;
+  const view = await mount((path, init) => {
+    if (path === "/api/private-bookmarks") {
+      assertEquals(JSON.parse(String(init?.body)), { action: "list", did });
+      return Promise.resolve(
+        Response.json({
+          connected: true,
+          readOnly: false,
+          bookmarks: saved
+            ? [{
+              ...bookmark("new"),
+              uri: "at:space/test",
+              subject: item.url,
+              tags: ["toread"],
+            }]
+            : [],
+        }),
+      );
+    }
+    if (path === "/api/reader/suggestions/save") {
+      writes.push(JSON.parse(String(init?.body)));
+      if (writes.length === 1) {
+        return Promise.resolve(new Response(null, { status: 503 }));
+      }
+      saved = true;
+      return Promise.resolve(
+        Response.json({ saved: true, visibility: "private" }),
+      );
+    }
+    return Promise.resolve(Response.json({ items: saved ? [] : [item] }));
+  }, React.createElement(ReaderSuggestions));
+  const root = view.root.root;
+  const click = (label: string) =>
+    act(async () =>
+      await root.findAllByType("button").find((b) =>
+        b.children.includes(label)
+      )!.props.onClick()
+    );
+  try {
+    await act(() =>
+      view.api.setSession({
+        did,
+        handle: "test",
+        privateBookmarks: true,
+        bookmarkDefault: "private",
+      })
+    );
+    await click("Save for later");
+    const visibility = () => root.findAllByProps({ name: "visibility" });
+    assertEquals(visibility()[1].props.checked, true);
+    await act(() => visibility()[0].props.onChange());
+    assertEquals(visibility()[0].props.checked, true);
+    await click("Cancel");
+    assertEquals(writes, []);
+    await click("Save for later");
+    assertEquals(visibility()[1].props.checked, true);
+    await click("Save privately");
+    assertEquals(root.findAllByProps({ role: "alert" }).length, 1);
+    assertEquals(view.api.readingListBookmarks.length, 0);
+    await click("Save privately");
+    assertEquals(
+      writes,
+      Array(2).fill({
+        id: item.id,
+        url: item.url,
+        rankedAt: item.rankedAt,
+        tag: "toread",
+        did,
+        visibility: "private",
+        confirmPublic: false,
+      }),
+    );
+    assertEquals(view.api.bookmarks, []);
+    assertEquals(view.api.readingListBookmarks.map((b) => b.visibility), [
+      "private",
+    ]);
+    assertEquals(root.findAllByType("article").length, 0);
+  } finally {
+    await view.close();
+  }
+});

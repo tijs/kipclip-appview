@@ -431,3 +431,137 @@ Deno.test("private metadata requests skip local destinations and credentials", a
     );
   }
 });
+
+Deno.test("reader saves privately with both flags, recovers lost writes and preserves existing private annotations", async () => {
+  const { registerComailRoutes } = await import("../routes/api/comail.ts");
+  const { saveRanking } = await import("../lib/reader/rankings.ts");
+  const { readerProgress } = await import("../lib/reader/progress.ts");
+  await initializeTables();
+  initOAuth(new URL("https://kipclip.test"));
+  const origin = getBaseUrl();
+  const handler = registerComailRoutes(new App()).handler();
+  const owner = fixture();
+  const client = privateClient();
+  const restore = client.restore;
+  const env = [
+    "PRIVATE_BOOKMARK_DIDS",
+    "PRIVATE_BOOKMARK_READ_ONLY",
+    "COMAIL_READER_DIDS",
+    "COMAIL_SPACE_TYPE",
+  ].map((k) => [k, Deno.env.get(k)] as const);
+  const rankedAt = "2026-12-30T12:00:00.000Z";
+  const tag = "toread";
+  const seed = async (url: string) => {
+    await saveRanking(db, did, {
+      url,
+      title: "Newsletter-only title",
+      modelId: "m",
+      rawScore: 90,
+      promptKey: "key",
+      at: rankedAt,
+    });
+    const [row] = (await db.execute({
+      sql:
+        "INSERT INTO reader_suggestions(did,article_url,ranking_id) SELECT did,article_url,id FROM reader_rankings WHERE did=? AND article_url=? RETURNING ranking_id",
+      args: [did, url],
+    })).rows;
+    return {
+      did,
+      id: Number(row[0]),
+      rankedAt,
+      url,
+      tag,
+      visibility: "private",
+      confirmPublic: false,
+    };
+  };
+  const save = (body: unknown) =>
+    handler(
+      new Request(origin + "/api/reader/suggestions/save", {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  try {
+    Deno.env.set("COMAIL_SPACE_TYPE", "email.atmos.mailbox");
+    Deno.env.set("COMAIL_READER_DIDS", did);
+    Deno.env.delete("PRIVATE_BOOKMARK_DIDS");
+    Deno.env.delete("PRIVATE_BOOKMARK_READ_ONLY");
+    setTestSessionProvider(() =>
+      Promise.resolve({ session: { did, handle: "demo.test" } as any })
+    );
+    const first = await seed("https://news.test/new");
+    assertEquals((await save(first)).status, 403);
+    Deno.env.set("PRIVATE_BOOKMARK_DIDS", did);
+    Deno.env.set("PRIVATE_BOOKMARK_READ_ONLY", "1");
+    assertEquals((await save(first)).status, 403);
+    Deno.env.delete("PRIVATE_BOOKMARK_READ_ONLY");
+    assertEquals((await save({ ...first, confirmPublic: true })).status, 400);
+    assertEquals((await save({ ...first, did: "did:plc:other" })).status, 400);
+    client.restore = () => Promise.resolve(owner as any);
+    assertEquals((await save({ ...first, tag: "wrong" })).status, 409);
+    assertEquals((await save({ ...first, rankedAt: "changed" })).status, 409);
+    assertEquals(owner.calls, []);
+    const original = owner.makeRequest;
+    owner.makeRequest = (...args) => {
+      const response = original(...args);
+      if (args[1].includes("applyWrites")) throw Error("lost response");
+      return response;
+    };
+    assertEquals((await save(first)).status, 503);
+    assertEquals((await readerProgress(db, did)).pending, 1);
+    owner.makeRequest = original;
+    const retry = await save(first);
+    assertEquals(await retry.json(), { saved: true, visibility: "private" });
+    assertEquals((await save(first)).status, 409);
+    const library = new PersonalLibrary(owner);
+    const rows = await library.list();
+    assertEquals(rows.length, 1);
+    assertEquals(rows[0].tags, [tag]);
+    assertEquals(rows[0].title, "");
+    const { publishArticle } = await import("../lib/reader/publication.ts");
+    await publishArticle(
+      db,
+      {
+        did,
+        pdsUrl: owner.pdsUrl,
+        makeRequest() {
+          throw Error("unexpected public request");
+        },
+      },
+      "community.lexicon.bookmarks.bookmark",
+      first.url,
+      tag,
+      new Set([first.url]),
+      () => Promise.resolve(),
+    );
+    const second = await seed(fields.subject);
+    await library.mutate("create", fields);
+    assertEquals((await save(second)).status, 200);
+    const all = await library.list();
+    assertEquals(all.length, 2);
+    const existing = all.find((r) => r.subject === fields.subject)!;
+    assertEquals(existing.tags, [...fields.tags, tag]);
+    assertEquals(existing.title, fields.title);
+    assertEquals(existing.note, fields.note);
+    const progress = await readerProgress(db, did);
+    assertEquals(
+      [progress.saved, progress.pending, progress.up, progress.down],
+      [2, 0, 0, 0],
+    );
+    assertEquals(
+      (await db.execute({
+        sql: "SELECT uri FROM bookmarks WHERE did=?",
+        args: [did],
+      })).rows,
+      [],
+    );
+  } finally {
+    client.restore = restore;
+    setTestSessionProvider(null);
+    for (const [key, value] of env) {
+      value === undefined ? Deno.env.delete(key) : Deno.env.set(key, value);
+    }
+  }
+});

@@ -309,7 +309,7 @@ export function App() {
             </main>
           </div>
         )
-        : <ReadingList />}
+        : <ReadingList key={session.did} />}
     </div>
   );
 }

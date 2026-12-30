@@ -1,3 +1,4 @@
+import type { PersonalLibrary } from "../private-bookmarks/store.ts";
 import { db } from "../db.ts";
 import { BOOKMARK_COLLECTION as collection } from "../route-utils.ts";
 import { generateTidForTimestamp } from "../tid.ts";
@@ -19,13 +20,13 @@ import { changed } from "./service.ts";
 
 // Manual consent is bound to the exact URL and tag displayed in the dialog.
 // This does not grant any auto-save permission.
-export async function saveSuggestion(session: ReaderSession, input: {
+type SuggestionInput = {
   id: number;
   rankedAt: string;
   url: string;
   tag: string;
-}) {
-  const { did } = session;
+};
+async function validateSuggestion(did: string, input: SuggestionInput) {
   const { url, tag } = input;
   const configured = (await getMirrorPreferences(did))?.readingListTag ||
     "toread";
@@ -34,7 +35,8 @@ export async function saveSuggestion(session: ReaderSession, input: {
   ) changed();
   const current = await db.execute({
     sql:
-      `SELECT 1 FROM reader_suggestions s JOIN reader_rankings r ON r.did=s.did AND r.article_url=s.article_url
+      `SELECT d.rkey FROM reader_suggestions s JOIN reader_rankings r ON r.did=s.did AND r.article_url=s.article_url AND r.id=s.ranking_id
+ JOIN reader_discoveries d ON d.did=s.did AND d.article_url=s.article_url AND d.saved_at IS NULL
  WHERE s.did=? AND s.article_url=? AND r.id=? AND r.updated_at=?`,
     args: [did, url, input.id, input.rankedAt],
   });
@@ -45,6 +47,57 @@ export async function saveSuggestion(session: ReaderSession, input: {
     parsed.port || !parsed.hostname.includes(".") ||
     /^(?:[\d.]+|\[)|\.(?:local|internal)$/i.test(parsed.hostname)
   ) changed();
+  return current.rows[0][0];
+}
+
+// Keep Space records out of the public mirror. A retry after a lost response
+// reuses the saved URL, including any previous notes and manually chosen title.
+export async function savePrivateSuggestion(
+  did: string,
+  library: PersonalLibrary,
+  input: SuggestionInput,
+) {
+  const { url, tag } = input;
+  const publicClaim = await validateSuggestion(did, input);
+  if (publicClaim != null) changed();
+  const matches = (await library.list()).filter((b) =>
+    normalizeUrlForMatching(b.subject) === url
+  );
+  const existing = matches.find((b) => tagIncludes(b.tags, tag)) ?? matches[0];
+  if (!existing) {
+    await library.mutate("create", {
+      subject: url,
+      title: "",
+      note: "",
+      tags: [tag],
+    });
+  } else if (!tagIncludes(existing.tags, tag)) {
+    await library.mutate("edit", {
+      ...existing,
+      tags: [...existing.tags, tag],
+    });
+  }
+  await db.transaction(async (tx) => {
+    const result = await tx.execute({
+      sql:
+        "UPDATE reader_discoveries SET saved_at=? WHERE did=? AND article_url=? AND rkey IS NULL AND saved_at IS NULL",
+      args: [new Date().toISOString(), did, url],
+    });
+    if (!result.rowsAffected) changed();
+    await tx.execute({
+      sql: "DELETE FROM reader_suggestions WHERE did=? AND article_url=?",
+      args: [did, url],
+    });
+  });
+}
+
+export async function saveSuggestion(
+  session: ReaderSession,
+  input: SuggestionInput,
+) {
+  const { did } = session;
+  const { url, tag } = input;
+  await validateSuggestion(did, input);
   const existing = (await listAllBookmarks(did)).find((b) =>
     normalizeUrlForMatching(b.subject) === url
   );

@@ -244,7 +244,12 @@ export class PersonalLibrary {
     }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async mutate(action: "create" | "edit" | "delete", item: PrivateBookmark) {
+  mutate(action: "create", item: PrivateFields): Promise<void>;
+  mutate(action: "edit" | "delete", item: PrivateBookmark): Promise<void>;
+  async mutate(
+    action: "create" | "edit" | "delete",
+    item: PrivateFields & Partial<PrivateBookmark>,
+  ) {
     if (action !== "delete") checkFields(item);
     const now = new Date();
     const ref = parseSpaceRecordUri(item?.uri);

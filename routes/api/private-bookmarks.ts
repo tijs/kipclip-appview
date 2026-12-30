@@ -40,6 +40,27 @@ const reads = new Map<string, ReturnType<typeof readBookmarks>>();
 
 // Serialize local edits with their CID checks. Space applyWrites has no swapRecord.
 const busy = new Set<string>();
+// Reader saves share the same owner check and write lock as regular edits.
+export async function withPrivateWriter(
+  did: string,
+  write: (library: PersonalLibrary) => Promise<void>,
+) {
+  if (privateAccess(did) !== "write") {
+    throw new PrivateError(403, "Private saves unavailable.");
+  }
+  if (busy.has(did) || reads.has(did)) {
+    throw new PrivateError(409, "Private request in progress.");
+  }
+  busy.add(did);
+  try {
+    const library = await restoreLibrary(did);
+    if (!library) throw new PrivateError(403, "Reconnect private bookmarks.");
+    await write(library);
+  } finally {
+    busy.delete(did);
+  }
+}
+
 export function registerPrivateBookmarks(app: App<any>) {
   return app.post("/api/private-bookmarks", async (ctx) => {
     const headers = new Headers({ "Cache-Control": "private, no-store" });
