@@ -1,4 +1,6 @@
 import "./test-setup.ts";
+import { getHost } from "../runtime/host.ts";
+import { publicAddress } from "../runtime/page-head.mjs";
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { l } from "@atproto/lex";
 import { App } from "../lib/http-app.ts";
@@ -347,4 +349,85 @@ Deno.test("private writes fail closed for shared policy, revocation and invalid 
   owner.makeRequest = () =>
     Promise.resolve(new Response(null, { status: 403 }));
   await assertRejects(() => library.list(), PrivateError, "Reconnect");
+});
+
+Deno.test("private saves fetch text into the Space only, preserve edits and tolerate missing metadata", async () => {
+  const owner = fixture();
+  const lib = new PersonalLibrary(owner);
+  const host = getHost();
+  const original = host.pageHead;
+  const requests: string[] = [];
+  try {
+    host.pageHead = (url) => {
+      requests.push(url.href);
+      if (url.pathname === "/missing") throw Error("offline");
+      return Promise.resolve(
+        '<title>Title &amp; more</title><meta property="og:description" content="About this page"><meta property="og:image" content="https://images.invalid/pixel">',
+      );
+    };
+    await lib.mutate("create", { ...fields, title: "", note: "" } as any);
+    const [first] = await lib.list();
+    assertEquals(first.title, "Title & more");
+    assertEquals(first.description, "About this page");
+    assertEquals(owner.rows.size, 2);
+    assert(!JSON.stringify([...owner.rows.values()]).includes("pixel"));
+    await lib.mutate("edit", {
+      ...first,
+      title: "Updated",
+      description: "My description",
+    });
+    const [edited] = await lib.list();
+    assertEquals(edited.description, "My description");
+    assertEquals(edited.title, "Updated");
+    await lib.mutate("delete", edited);
+    assertEquals(requests, [fields.subject]);
+    await lib.mutate("create", fields as any);
+    const [manual] = await lib.list();
+    assertEquals(manual.title, fields.title);
+    assertEquals(manual.description, "About this page");
+    assertEquals(manual.note, fields.note);
+    await lib.mutate("edit", {
+      ...manual,
+      subject: "https://private.invalid/missing",
+      title: "",
+    });
+    const [missing] = await lib.list();
+    assertEquals(missing.title, "");
+    assertEquals(missing.description, undefined);
+    assertEquals(missing.note, fields.note);
+    assertEquals(requests, [fields.subject, fields.subject, missing.subject]);
+  } finally {
+    host.pageHead = original;
+  }
+});
+
+Deno.test("private metadata requests skip local destinations and credentials", async () => {
+  for (
+    const address of [
+      "127.0.0.1",
+      "10.1.1.1",
+      "169.254.169.254",
+      "100.64.1.1",
+      "172.16.0.2",
+      "192.168.1.1",
+      "::1",
+      "0.0.0.0",
+    ]
+  ) {
+    assertEquals(publicAddress(address), false);
+  }
+  assertEquals(publicAddress("93.184.216.34"), true);
+  for (
+    const url of [
+      "https://user:pass@example.org",
+      "http://[::1]/",
+      "http://localhost/",
+      "https://example.org:8080/",
+    ]
+  ) {
+    assertEquals(
+      await getHost().pageHead(new URL(url), new AbortController().signal),
+      undefined,
+    );
+  }
 });

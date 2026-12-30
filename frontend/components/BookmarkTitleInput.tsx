@@ -2,11 +2,10 @@ import { useId } from "react";
 import { BOOKMARK_TITLE_MAX_LENGTH } from "../../shared/types.ts";
 
 export function BookmarkTitleInput(
-  { value, onChange, disabled, privateSave }: {
+  { value, onChange, disabled }: {
     value: string;
     onChange: (value: string) => void;
     disabled: boolean;
-    privateSave?: boolean;
   },
 ) {
   const id = useId();
@@ -30,9 +29,7 @@ export function BookmarkTitleInput(
         disabled={disabled}
       />
       <p id={hintId} className="mt-1.5 text-xs text-gray-500">
-        {privateSave
-          ? "Private links don’t fetch page titles."
-          : "Leave blank to use the page title."}
+        Leave blank to use the page title.
       </p>
     </div>
   );

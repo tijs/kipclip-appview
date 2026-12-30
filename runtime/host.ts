@@ -7,6 +7,7 @@ export interface Host {
   createDatabase(options: { url: string }): any;
   readTextFile(path: string): Promise<string>;
   readFile(path: string): Promise<Uint8Array<ArrayBuffer>>;
+  pageHead(url: URL, signal: AbortSignal): Promise<string | undefined>;
   loadEnv(): Promise<void>;
   upgrade: Upgrade;
   sentry: any;

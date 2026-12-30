@@ -1,4 +1,5 @@
 /** Native filesystem/lifecycle capabilities shared by the Node and Bun adapters. */
+import { pageHead } from "./page-head.mjs";
 import * as fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -13,6 +14,7 @@ export function nativeHost(
     sentry,
     upgrade,
     env: { get: (name) => process.env[name] },
+    pageHead,
     readTextFile: (path) => fs.readFile(path, "utf8"),
     readFile: async (path) => new Uint8Array(await fs.readFile(path)),
     loadEnv: async () => {

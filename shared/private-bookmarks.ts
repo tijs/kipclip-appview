@@ -2,6 +2,7 @@ export interface PrivateFields {
   subject: string;
   tags: string[];
   title: string;
+  description?: string;
   note: string;
 }
 

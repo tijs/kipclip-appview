@@ -47,6 +47,7 @@ export function EditBookmark({
           ...bookmark,
           subject: url.trim(),
           title: title.trim(),
+          description,
           tags,
           note,
         };
@@ -180,21 +181,19 @@ export function EditBookmark({
             />
           </div>
 
-          {!privateItem && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Description
-              </label>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Enter bookmark description (optional)"
-                rows={3}
-                className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-coral focus:border-transparent outline-none transition resize-y"
-                disabled={loading}
-              />
-            </div>
-          )}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Description
+            </label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Enter bookmark description (optional)"
+              rows={3}
+              className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-coral focus:border-transparent outline-none transition resize-y"
+              disabled={loading}
+            />
+          </div>
 
           {/* Note - Editable */}
           <div>

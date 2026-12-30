@@ -17,7 +17,7 @@ export interface WireClient {
 }
 
 function bounded<T>(promise: Promise<T>): Promise<T> {
-  let timer: number;
+  let timer: ReturnType<typeof setTimeout>;
   return Promise.race([
     promise,
     new Promise<T>((_, reject) => {

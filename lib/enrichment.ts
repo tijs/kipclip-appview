@@ -222,7 +222,9 @@ async function fetchUrlMetadata(url: string): Promise<UrlMetadata> {
 /**
  * Parses HTML to extract metadata with sanitization.
  */
-function parseHtmlMetadata(html: string, url: URL): UrlMetadata {
+export function parsePageText(
+  html: string,
+): Pick<UrlMetadata, "title" | "description"> {
   const metadata: UrlMetadata = {};
 
   // Extract title - try <title> tag first
@@ -271,6 +273,11 @@ function parseHtmlMetadata(html: string, url: URL): UrlMetadata {
     }
   }
 
+  return metadata;
+}
+
+function parseHtmlMetadata(html: string, url: URL): UrlMetadata {
+  const metadata: UrlMetadata = parsePageText(html);
   // Extract and validate favicon URL
   // Non-greedy [^>]+? to match the first href= (not data-base-href= etc.)
   const faviconMatch = html.match(

@@ -311,7 +311,6 @@ export function Save() {
               </div>
 
               <BookmarkTitleInput
-                privateSave={privateSave}
                 value={title}
                 onChange={setTitle}
                 disabled={saving}

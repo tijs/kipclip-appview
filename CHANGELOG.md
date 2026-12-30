@@ -4,6 +4,15 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-30
+
+### Changed
+
+- Kipclip now fetches page titles and descriptions when pilot users save a
+  private bookmark or change its URL. The text stays in the private Space. Your
+  own title takes priority, and the bookmark still saves if the page cannot be
+  reached.
+
 ## [0.38.0] - 2026-12-30
 
 ### Added

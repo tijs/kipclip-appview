@@ -100,7 +100,7 @@ Deno.test("migration actual baseline/Deno pong resets missed count; malformed an
       await barrier(client, tick);
       await barrier(client, tick);
       const flushInput = async () => {
-        let timer: number;
+        let timer: ReturnType<typeof setTimeout>;
         try {
           await new Promise<void>((resolve, reject) => {
             timer = setTimeout(

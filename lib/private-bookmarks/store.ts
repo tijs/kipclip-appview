@@ -1,3 +1,5 @@
+import { getHost } from "../../runtime/host.ts";
+import { parsePageText } from "../enrichment.ts";
 import {
   buildSpaceUri,
   DEFAULT_TIMEOUT_MS,
@@ -22,6 +24,30 @@ export class PrivateError extends Error {
   }
 }
 
+// Enrich only at save time. Never enqueue private URLs in the public preview
+// worker, log fetch failures or persist remote image and favicon URLs.
+async function privatePageText(subject: string) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const html = await Promise.race([
+      getHost().pageHead(new URL(subject), controller.signal),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          resolve(undefined);
+        }, 4000);
+      }),
+    ]);
+    if (html) return parsePageText(html);
+  } catch {
+    // An unreachable page must not prevent a bookmark from being saved.
+  } finally {
+    clearTimeout(timer);
+  }
+  return {};
+}
+
 function checkFields(data: PrivateFields) {
   if (
     !data || typeof data.subject !== "string" || data.subject.length > 8192 ||
@@ -31,6 +57,9 @@ function checkFields(data: PrivateFields) {
     data.tags.some((tag) =>
       typeof tag !== "string" || !tag.trim() || tag.length > 64
     ) ||
+    (data.description !== undefined &&
+      (typeof data.description !== "string" ||
+        data.description.length > 10000)) ||
     typeof data.title !== "string" || data.title.length > 1000 ||
     typeof data.note !== "string" || data.note.length > 10000
   ) {
@@ -132,7 +161,7 @@ export class PersonalLibrary {
     // The pinned OAuth client may ignore AbortSignal during token refresh.
     // Bound the caller's wait and stop pagination even in that case.
     const controller = new AbortController();
-    let timer: number;
+    let timer: ReturnType<typeof setTimeout>;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
@@ -205,6 +234,7 @@ export class PersonalLibrary {
         subject: row.value.subject as string,
         createdAt: row.value.createdAt as string,
         tags: (row.value.tags ?? []) as string[],
+        description: annotation?.value.description as string | undefined,
         title: (annotation?.value.title ?? "") as string,
         note: (annotation?.value.note ?? "") as string,
       };
@@ -270,14 +300,21 @@ export class PersonalLibrary {
           tags: item.tags,
         }),
       );
-      if (item.title || item.note || annotation) {
+      const changedUrl = !bookmark || bookmark.value.subject !== item.subject;
+      const preview = changedUrl ? await privatePageText(item.subject) : {};
+      const title = item.title || preview.title || "";
+      const description = changedUrl
+        ? preview.description
+        : item.description ?? annotation?.value.description;
+      if (title || description || item.note || annotation) {
         writes.push(
           operation(ANNOTATION_COLLECTION, annotation ? "update" : "create", {
             ...annotation?.value,
             $type: ANNOTATION_COLLECTION,
             subject: this.uri(BOOKMARK_COLLECTION, rkey),
             createdAt: annotation?.value.createdAt ?? createdAt,
-            title: item.title,
+            title,
+            description,
             note: item.note,
           }),
         );

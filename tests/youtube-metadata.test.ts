@@ -528,8 +528,8 @@ function singleResponseFetcher(response: Response): typeof fetch {
 Deno.test("fetchBounded - clears its timeout after a successful fetch", async () => {
   const originalSetTimeout = globalThis.setTimeout;
   const originalClearTimeout = globalThis.clearTimeout;
-  const created: number[] = [];
-  const cleared: number[] = [];
+  const created: ReturnType<typeof setTimeout>[] = [];
+  const cleared: ReturnType<typeof setTimeout>[] = [];
   globalThis.setTimeout = ((
     fn: (...args: unknown[]) => void,
     ms?: number,
@@ -538,9 +538,9 @@ Deno.test("fetchBounded - clears its timeout after a successful fetch", async ()
     created.push(id);
     return id;
   }) as typeof setTimeout;
-  globalThis.clearTimeout = ((id?: number) => {
+  globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
     if (id !== undefined) cleared.push(id);
-    return originalClearTimeout(id as number);
+    return originalClearTimeout(id);
   }) as typeof clearTimeout;
   try {
     const text = await fetchBounded(

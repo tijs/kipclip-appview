@@ -164,7 +164,6 @@ export function AddBookmark({
               </div>
 
               <BookmarkTitleInput
-                privateSave={privateSave}
                 value={title}
                 onChange={setTitle}
                 disabled={loading}
