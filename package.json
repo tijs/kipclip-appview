@@ -10,10 +10,10 @@
     "start:bun": "bun runtime/bun/server.mjs"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.6",
+    "@hono/node-server": "2.2.0",
     "@libsql/client": "0.17.3",
-    "@sentry/bun": "10.76.2",
-    "@sentry/node": "10.76.2",
+    "@sentry/bun": "10.78.3",
+    "@sentry/node": "10.78.3",
     "hono": "4.13.28",
     "ws": "8.23.4"
   }

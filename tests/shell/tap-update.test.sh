@@ -40,6 +40,7 @@ ok() { echo "ok: $*"; }
 bash -n "$SCRIPT" || fail "bash -n syntax check"
 
 EXPECTED_DEFAULT_SHA="41278964ec8e3253e70d4e919dfb8e34211c543d"
+EXPECTED_UPSTREAM_SHA="4ba6ef97d53e13dbd9a59dda1a4aaba73ee0b392"
 
 # ---- resolve_ref (sourced function definitions; entrypoint removed) ----
 defs="$(mktemp)"
@@ -169,7 +170,8 @@ STUB
 
 run_tap() {  # $1 = log file; env (build/bin/patch dirs) from caller
   GITSTATE="$TMP/gitstate" \
-  FIXED_SHA="$EXPECTED_DEFAULT_SHA" \
+  FIXED_SHA="${TAP_TEST_SHA:-$EXPECTED_DEFAULT_SHA}" \
+  TAP_UPDATE_DEFAULT_REF="${TAP_TEST_SHA:-$EXPECTED_DEFAULT_SHA}" \
   TAP_UPDATE_BUILD_DIR="$TMP/build" \
   TAP_UPDATE_TAP_BIN_DIR="$TMP/bin" \
   TAP_UPDATE_LOCK_FILE="$TMP/.updatelock" \
@@ -188,7 +190,7 @@ t1() {
     source "$1"
     resolve_ref
   ' _ "$defs" 2>"$err")"
-  [[ "$out" == "$EXPECTED_DEFAULT_SHA" ]] || fail "resolve_ref stdout not the bare sha: got '$out'"
+  [[ "$out" == "$EXPECTED_UPSTREAM_SHA" ]] || fail "resolve_ref stdout not the bare sha: got '$out'"
   grep -q "Default immutable base" "$err" || fail "resolve_ref diagnostics missing from stderr"
   rm -f "$err"
   ok "resolve_ref: stdout is exactly the default base sha, diagnostics on stderr"
@@ -381,6 +383,29 @@ t6() {
   ok "main(): empty patch set refused loudly (cannot silently build an unpatched tree)"
 }
 t6
+
+t_upstream_backoff() {
+  local TMP
+  TMP="$(mktemp -d)"
+  mkdir -p "$TMP/build/.git" "$TMP/bin" "$TMP/patches" "$TMP/stubs" "$TMP/gitstate"
+  install_stateful_git_stub "$TMP"
+  install_common_stubs "$TMP"
+  TAP_TEST_SHA="$EXPECTED_UPSTREAM_SHA" run_tap "$TMP/run.log" ||
+    fail "reviewed upstream revision failed: $(cat "$TMP/run.log")"
+  [[ "$(cat "$TMP/bin/.version")" == "$EXPECTED_UPSTREAM_SHA" ]] ||
+    fail "incorrect upstream source provenance"
+  [[ "$(cat "$TMP/bin/.patches.sha256")" == "upstream" ]] ||
+    fail "missing upstream backoff provenance"
+  if grep -q '^apply' "$TMP/gitstate/gitlog"; then
+    fail "legacy patch should not be applied to the reviewed upstream fix"
+  fi
+  TAP_TEST_SHA="$EXPECTED_UPSTREAM_SHA" run_tap "$TMP/rerun.log" ||
+    fail "reviewed upstream revision failed on rerun: $(cat "$TMP/rerun.log")"
+  grep -q 'nothing to do' "$TMP/rerun.log" || fail "upstream rerun should be a no-op"
+  rm -rf "$TMP"
+  ok "only the reviewed upstream backoff revision can build without downstream patches"
+}
+t_upstream_backoff
 
 # ---- apply_patches: the patch fingerprint must be staged via mktemp (a
 # ---- predictable /tmp/tap-patches.sha256 written as ROOT is a symlink-

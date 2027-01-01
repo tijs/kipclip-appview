@@ -35,8 +35,11 @@ owned by THIS repository — not an upstream commit, never pushed to
 
 ## Pin the production TAP build
 
-Default is the documented base + patch set (immutable). To pin explicitly (e.g.
-after re-reviewing a new base):
+The default is the immutable upstream backoff fix
+[`4ba6ef97`](https://github.com/bluesky-social/indigo/pull/1519). For this exact
+revision, `.patches.sha256` records `upstream`. Other pins still require the
+downstream patch to apply cleanly. The old documented pin below remains
+available for rollback. To pin explicitly:
 
 ```bash
 # The box SSH target — explicit identity + strict host checking, no ssh-config
