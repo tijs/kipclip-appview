@@ -18,7 +18,7 @@
     "esbuild": "npm:esbuild@0.28.1",
     "html-entities": "npm:html-entities@2.6.0",
     "postal-mime": "npm:postal-mime@4.2.1",
-    "ws": "npm:ws@8.23.0",
+    "ws": "npm:ws@8.23.4",
     "react": "npm:react@19.2.3",
     "react-dom": "npm:react-dom@19.2.3",
     "react-dom/client": "npm:react-dom@19.2.3/client",

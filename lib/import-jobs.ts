@@ -3,6 +3,7 @@
  * Stores chunked import work in SQLite for client-driven batch processing.
  */
 
+import { decrypt, encrypt } from "./encryption.ts";
 import { db } from "./db.ts";
 import { generateTidForTimestamp } from "./tid.ts";
 import type { ImportedBookmark } from "../shared/types.ts";
@@ -49,9 +50,16 @@ export async function createImportJob(
   skipped: number,
   bookmarks: ImportedBookmark[],
   tags: string[],
+  space?: { privateKeys: ReadonlySet<string> },
 ): Promise<ImportJob> {
-  const id = crypto.randomUUID();
-  const used = new Set<string>();
+  const personal = !!space;
+  // A separate job namespace and non-JSON payload also fail closed on rollback.
+  const id = (personal ? "private-" : "") + crypto.randomUUID();
+  const chunkSize = personal ? 5 : CHUNK_SIZE;
+  if (personal && tags.length) {
+    throw Error("Private imports cannot create public tags");
+  }
+  const used = new Set<string>(space?.privateKeys);
   const planned = bookmarks.map((b) => {
     const createdAt = b.createdAt || new Date().toISOString();
     let rkey: string;
@@ -65,9 +73,14 @@ export async function createImportJob(
     return { ...b, createdAt, rkey };
   });
   const chunks = Array.from(
-    { length: Math.ceil(planned.length / CHUNK_SIZE) },
-    (_, i) => planned.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE),
+    { length: Math.ceil(planned.length / chunkSize) },
+    (_, i) => planned.slice(i * chunkSize, (i + 1) * chunkSize),
   );
+  const payloads = [];
+  for (const chunk of chunks) {
+    const json = JSON.stringify(chunk);
+    payloads.push(personal ? await encrypt(json) : json);
+  }
   const supporterVerifiedAt = new Date().toISOString();
   await db.transaction(async (tx) => {
     const active = await tx.execute({
@@ -109,7 +122,7 @@ export async function createImportJob(
       await tx.execute({
         sql: `INSERT INTO import_chunks (job_id, chunk_index, bookmarks)
         VALUES (?, ?, ?)`,
-        args: [id, i, JSON.stringify(chunks[i])],
+        args: [id, i, payloads[i]],
       });
     }
   });
@@ -183,38 +196,51 @@ export async function getNextPendingChunk(
     });
     if (!rows.rows.length) return null;
     const row = rows.rows[0];
-    // Older prepared jobs receive stable identities once, before any new side effect.
-    const stored = await tx.execute({
-      sql: "SELECT bookmarks FROM import_chunks WHERE job_id = ?",
-      args: [jobId],
-    });
-    const used = new Set<string>(
-      stored.rows.flatMap(([json]) =>
-        JSON.parse(String(json)).flatMap((b: { rkey?: string }) =>
-          b.rkey ? [b.rkey] : []
-        )
-      ),
+    const personal = jobId.startsWith("private-");
+    const payload = String(row[2]);
+    const bookmarks: ImportChunk["bookmarks"] = JSON.parse(
+      personal ? await decrypt(payload) : payload,
     );
-    const bookmarks = JSON.parse(String(row[2])).map(
-      (b: ImportedBookmark & { rkey?: string }) => {
-        const createdAt = b.createdAt || new Date(now).toISOString();
-        let rkey = b.rkey;
-        let offset = 0;
-        if (!rkey) {
-          do {
-            rkey = generateTidForTimestamp(
-              new Date(Date.parse(createdAt) + offset++),
-            );
-          } while (used.has(rkey));
-          used.add(rkey);
-        }
-        return { ...b, createdAt, rkey };
-      },
-    );
+    if (bookmarks.some((b) => !b.rkey)) {
+      if (personal) throw Error("Invalid private import chunk");
+      // Older prepared jobs receive stable identities once, before any new side effect.
+      const stored = await tx.execute({
+        sql: "SELECT bookmarks FROM import_chunks WHERE job_id = ?",
+        args: [jobId],
+      });
+      const used = new Set<string>(
+        stored.rows.flatMap(([json]) =>
+          JSON.parse(String(json)).flatMap((b: { rkey?: string }) =>
+            b.rkey ? [b.rkey] : []
+          )
+        ),
+      );
+      bookmarks.forEach(
+        (b: ImportedBookmark & { rkey?: string }) => {
+          const createdAt = b.createdAt || new Date(now).toISOString();
+          let rkey = b.rkey;
+          let offset = 0;
+          if (!rkey) {
+            do {
+              rkey = generateTidForTimestamp(
+                new Date(Date.parse(createdAt) + offset++),
+              );
+            } while (used.has(rkey));
+            used.add(rkey);
+          }
+          Object.assign(b, { createdAt, rkey });
+        },
+      );
+    }
     await tx.execute({
       sql: `UPDATE import_chunks SET status = 'running', lease_token = ?,
       lease_until = ?, bookmarks = ? WHERE id = ?`,
-      args: [token, now + LEASE_MS, JSON.stringify(bookmarks), row[0]],
+      args: [
+        token,
+        now + LEASE_MS,
+        personal ? payload : JSON.stringify(bookmarks),
+        row[0],
+      ],
     });
     return {
       id: Number(row[0]),
@@ -273,7 +299,7 @@ export async function checkpointImportChunk(
     const result = await tx.execute({
       sql:
         `UPDATE import_chunks SET processed_bookmarks = ?, imported = ?, failed = ?,
-      status = ?, lease_until = ? WHERE id = ? AND job_id = ? AND status = 'running' AND lease_token = ?
+      status = ?, lease_until = ?, bookmarks = CASE WHEN ? THEN '[]' ELSE bookmarks END WHERE id = ? AND job_id = ? AND status = 'running' AND lease_token = ?
       AND EXISTS (SELECT 1 FROM import_jobs WHERE id = ? AND status IN ('pending', 'processing'))`,
       args: [
         processed,
@@ -281,6 +307,7 @@ export async function checkpointImportChunk(
         failed,
         done ? "done" : "running",
         done ? 0 : Date.now() + LEASE_MS,
+        Number(done && chunk.jobId.startsWith("private-")),
         chunk.id,
         chunk.jobId,
         chunk.leaseToken,

@@ -77,7 +77,12 @@ export async function encrypt(plaintext: string): Promise<string> {
   combined.set(new Uint8Array(ciphertext), iv.length);
 
   // Return base64-encoded string
-  return btoa(String.fromCharCode(...combined));
+  // Import chunks can exceed the JS argument limit.
+  let binary = "";
+  for (let offset = 0; offset < combined.length; offset += 8192) {
+    binary += String.fromCharCode(...combined.subarray(offset, offset + 8192));
+  }
+  return btoa(binary);
 }
 
 /**

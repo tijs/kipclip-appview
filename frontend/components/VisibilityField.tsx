@@ -27,7 +27,8 @@ export function useSaveVisibility() {
 }
 
 export function VisibilityField(
-  { privateSave, change, disabled }: {
+  { privateSave, change, disabled, importing = false }: {
+    importing?: boolean;
     privateSave: boolean;
     change: (value: boolean) => void;
     disabled: boolean;
@@ -37,7 +38,9 @@ export function VisibilityField(
   if (!personal.enabled) return null;
   return (
     <fieldset disabled={disabled}>
-      <legend className="text-sm font-medium mb-2">Visibility</legend>
+      <legend className="text-sm font-medium mb-2">
+        {importing ? "Visibility for this file" : "Visibility"}
+      </legend>
       <div className="flex gap-5">
         {[false, true].map((value) => (
           <label
@@ -56,7 +59,9 @@ export function VisibilityField(
       </div>
       <p className="text-sm text-gray-600 mt-2">
         {!privateSave
-          ? "Anyone can read this bookmark, including apps like Semble."
+          ? importing
+            ? "Anyone can read the bookmarks and tags you import, including apps like Semble."
+            : "Anyone can read this bookmark, including apps like Semble."
           : personal.loading
           ? "Checking private access…"
           : personal.error || (!personal.connected
@@ -74,6 +79,8 @@ export function VisibilityField(
             )
             : personal.readOnly
             ? "Private bookmarks are read-only."
+            : importing
+            ? "Only you and authorised apps can read the imported bookmarks. Public copies stay public."
             : "Only you and authorised apps can read this bookmark. It stays out of public tag pages and feeds.")}
       </p>
     </fieldset>

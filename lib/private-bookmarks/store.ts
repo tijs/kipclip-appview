@@ -1,3 +1,4 @@
+import type { ImportedBookmark } from "../../shared/types.ts";
 import { getHost } from "../../runtime/host.ts";
 import { parsePageText } from "../enrichment.ts";
 import {
@@ -15,6 +16,9 @@ import type {
 
 export const spaceType = "com.kipclip.bookmarks";
 export const spaceKey = "personal";
+const pageSize = 100;
+const maxPages = 100;
+export const privateRecordLimit = pageSize * maxPages;
 const policy = "com.atproto.personalspace.policy";
 const tid = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/;
 
@@ -64,6 +68,25 @@ function checkFields(data: PrivateFields) {
     typeof data.note !== "string" || data.note.length > 10000
   ) {
     throw new PrivateError(400, "Check the link, title, note and tags.");
+  }
+}
+
+// Validate the full file before committing any batch. A private bulk import
+// uses the file's metadata without crawling an entire browsing history.
+export function checkPrivateImport(row: ImportedBookmark) {
+  checkFields({
+    subject: row.url,
+    title: row.title ?? "",
+    description: row.description,
+    tags: row.tags,
+    note: "",
+  });
+  if (
+    row.createdAt !== undefined &&
+    (typeof row.createdAt !== "string" ||
+      !Number.isFinite(Date.parse(row.createdAt)))
+  ) {
+    throw new PrivateError(400, "Check the dates in the import file.");
   }
 }
 
@@ -191,7 +214,7 @@ export class PersonalLibrary {
       const page = await this.request("listRecords", {
         space: this.space,
         repo: this.owner.did,
-        limit: "100",
+        limit: String(pageSize),
         ...(cursor ? { cursor } : {}),
       });
       if (!Array.isArray(page.records)) throw new Error("Invalid page");
@@ -212,7 +235,7 @@ export class PersonalLibrary {
       if (
         cursor &&
         (typeof cursor !== "string" || cursors.has(cursor) ||
-          cursors.size >= 99)
+          cursors.size >= maxPages - 1)
       ) {
         throw new PrivateError(
           502,
@@ -242,6 +265,72 @@ export class PersonalLibrary {
       if (typeof item.createdAt !== "string") throw new Error("Invalid date");
       return item;
     }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  // At most five pairs per atomic Space write. Dates and record keys were
+  // fixed at prepare time so a lost response can be reconciled safely.
+  async importBatch(
+    rows: (ImportedBookmark & { rkey: string })[],
+    recover: boolean,
+  ) {
+    if (rows.length > 5 || !await this.verifySpace(true)) {
+      throw new PrivateError(409, "Cannot import into this Space.");
+    }
+    const target = { space: this.space, repo: this.owner.did };
+    const writes = [];
+    for (const row of rows) {
+      const { url: subject, tags, rkey, createdAt } = row;
+      const title = row.title ?? "", description = row.description;
+      checkPrivateImport(row);
+      if (!tid.test(rkey) || !createdAt) {
+        throw new PrivateError(400, "Invalid import date.");
+      }
+      const record = { $type: BOOKMARK_COLLECTION, subject, tags, createdAt };
+      const annotation = {
+        $type: ANNOTATION_COLLECTION,
+        subject: this.uri(BOOKMARK_COLLECTION, rkey),
+        title,
+        description,
+        createdAt,
+      };
+      for (
+        const value of title || description ? [record, annotation] : [record]
+      ) {
+        const collection = value.$type;
+        if (recover) {
+          const existing = await this.request(
+            "getRecord",
+            { ...target, collection, rkey },
+            undefined,
+            "RecordNotFound",
+          );
+          if (existing) {
+            if (
+              existing.uri !== this.uri(collection, rkey) ||
+              !Object.entries(value).every(([key, v]) =>
+                v === undefined ||
+                JSON.stringify(existing.value[key]) === JSON.stringify(v)
+              )
+            ) {
+              throw new PrivateError(
+                409,
+                "An imported bookmark changed. Import stopped to protect your edits.",
+              );
+            }
+            continue;
+          }
+        }
+        writes.push({
+          $type: "com.atproto.space.applyWrites#create",
+          collection,
+          rkey,
+          value,
+        });
+      }
+    }
+    if (writes.length) {
+      await this.request("applyWrites", {}, { ...target, writes });
+    }
   }
 
   mutate(action: "create", item: PrivateFields): Promise<void>;

@@ -34,7 +34,7 @@
     "npm:react@19": "19.2.3",
     "npm:react@19.2.3": "19.2.3",
     "npm:sonner@2": "2.0.7_react@19.2.3_react-dom@19.2.3",
-    "npm:ws@8.23.0": "8.23.0"
+    "npm:ws@8.23.4": "8.23.4"
   },
   "jsr": {
     "@hono/hono@4.13.28": {
@@ -1121,8 +1121,8 @@
         "strip-ansi"
       ]
     },
-    "ws@8.23.0": {
-      "integrity": "sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ=="
+    "ws@8.23.4": {
+      "integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="
     },
     "y18n@5.0.8": {
       "integrity": "sha512-0pfFzegeDWJHJIAmTLRP2DwHjdF5s7jo9tuztdQxAhINCdvS+3nGINqPd00AphqJR/0LhANUS6/+7SCb98YOfA=="
@@ -1169,7 +1169,7 @@
       "npm:react@19",
       "npm:react@19.2.3",
       "npm:sonner@2",
-      "npm:ws@8.23.0"
+      "npm:ws@8.23.4"
     ],
     "packageJson": {
       "dependencies": [
@@ -1178,7 +1178,7 @@
         "npm:@sentry/bun@10.76.2",
         "npm:@sentry/node@10.76.2",
         "npm:hono@4.13.28",
-        "npm:ws@8.23.0"
+        "npm:ws@8.23.4"
       ]
     }
   }

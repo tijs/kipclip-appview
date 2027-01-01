@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useApp } from "../context/AppContext.tsx";
-import { apiFetch, apiPost } from "../utils/api.ts";
+import { VisibilityField } from "./VisibilityField.tsx";
+import { apiFetch } from "../utils/api.ts";
 import type {
   ImportPrepareResponse,
   ImportProcessResponse,
@@ -32,13 +33,18 @@ export function ImportBookmarks() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { loadInitialData, isSupporter, personal } = useApp();
+  const { loadInitialData, isSupporter, personal, session } = useApp();
+  const [choice, setChoice] = useState<"public" | "private" | null>(null);
+  const privateSave = (choice ?? personal.bookmarkDefault) === "private";
+  const blocked = privateSave && (!personal.connected || personal.readOnly);
+  const privateResult = useRef(false);
 
   async function refreshLibrary() {
     setRefreshError(false);
     setRefreshing(true);
     try {
-      await loadInitialData();
+      if (privateResult.current) await personal.refresh();
+      else await loadInitialData();
     } catch {
       setRefreshError(true);
     } finally {
@@ -53,7 +59,15 @@ export function ImportBookmarks() {
   }
 
   async function handleImport() {
-    if (!selectedFile) return;
+    if (!selectedFile || blocked || isProcessing) return;
+    setRefreshError(false);
+    privateResult.current = privateSave;
+    const headers = new Headers();
+    if (privateSave || choice === "public") {
+      if (!session) return;
+      headers.set("X-Kipclip-Visibility", privateSave ? "private" : "public");
+      headers.set("X-Kipclip-Did", session.did);
+    }
 
     setImportState({ status: "preparing" });
 
@@ -62,10 +76,14 @@ export function ImportBookmarks() {
       formData.append("file", selectedFile);
 
       // Step 1: Prepare — parse, dedup, create job
-      const prepareRes = await apiFetch("/api/import", {
-        method: "POST",
-        body: formData,
-      });
+      const prepareRes = await apiFetch(
+        privateSave ? "/api/private-import" : "/api/import",
+        {
+          headers,
+          method: "POST",
+          body: formData,
+        },
+      );
       const prepare: ImportPrepareResponse = await prepareRes.json();
 
       if (!prepareRes.ok || !prepare.success) {
@@ -80,6 +98,7 @@ export function ImportBookmarks() {
       if (prepare.result) {
         setImportState({ status: "complete", result: prepare.result });
         setSelectedFile(null);
+        setChoice(null);
         if (fileInputRef.current) fileInputRef.current.value = "";
         await refreshLibrary();
         return;
@@ -111,7 +130,10 @@ export function ImportBookmarks() {
 
       while (!done && iterations < maxIterations) {
         iterations++;
-        const processRes = await apiPost(`/api/import/${jobId}/process`);
+        const processRes = await apiFetch(`/api/import/${jobId}/process`, {
+          method: "POST",
+          headers,
+        });
         const process: ImportProcessResponse = await processRes.json();
 
         if (!processRes.ok || !process.success) {
@@ -159,6 +181,7 @@ export function ImportBookmarks() {
         setImportState({ status: "complete", result: lastResult });
       }
       setSelectedFile(null);
+      setChoice(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
       await refreshLibrary();
     } catch (err: any) {
@@ -172,17 +195,6 @@ export function ImportBookmarks() {
   const isProcessing = importState.status === "preparing" ||
     importState.status === "importing";
 
-  if (personal.bookmarkDefault === "private") {
-    return (
-      <section>
-        <h2 className="text-3xl font-bold mb-3">Import Bookmarks</h2>
-        <p>
-          Imports currently create public bookmarks. Import is paused while your
-          default is Private.
-        </p>
-      </section>
-    );
-  }
   if (!isSupporter) {
     return (
       <div className="space-y-8">
@@ -267,38 +279,48 @@ export function ImportBookmarks() {
             Thanks for supporting kipclip!
           </p>
         </div>
-        <div
-          className="p-3 rounded-lg flex items-start gap-2"
-          style={{
-            backgroundColor: "var(--coral-50)",
-            border: "1px solid var(--coral-200)",
-          }}
-        >
-          <svg
-            className="w-4 h-4 mt-0.5 shrink-0"
-            style={{ color: "var(--coral)" }}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20 10 10 0 000-20z"
+        {personal.enabled
+          ? (
+            <VisibilityField
+              importing
+              privateSave={privateSave}
+              change={(value) => setChoice(value ? "private" : "public")}
+              disabled={isProcessing}
             />
-          </svg>
-          <p className="text-sm" style={{ color: "var(--coral-700)" }}>
-            Bookmarks on AT Protocol are public. Anything you import can be seen
-            by anyone.{" "}
-            <a
-              href="/about#how-it-works"
-              className="underline hover:opacity-80"
+          )
+          : (
+            <div
+              className="p-3 rounded-lg flex items-start gap-2"
+              style={{
+                backgroundColor: "var(--coral-50)",
+                border: "1px solid var(--coral-200)",
+              }}
             >
-              Learn how it works
-            </a>.
-          </p>
-        </div>
+              <svg
+                className="w-4 h-4 mt-0.5 shrink-0"
+                style={{ color: "var(--coral)" }}
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20 10 10 0 000-20z"
+                />
+              </svg>
+              <p className="text-sm" style={{ color: "var(--coral-700)" }}>
+                Anything you import can be seen by anyone.{" "}
+                <a
+                  href="/about#how-it-works"
+                  className="underline hover:opacity-80"
+                >
+                  Learn how it works
+                </a>.
+              </p>
+            </div>
+          )}
       </div>
 
       <section className="bg-white rounded-lg shadow-md p-6">
@@ -315,6 +337,7 @@ export function ImportBookmarks() {
           onDrop={(e) => {
             e.preventDefault();
             setDragOver(false);
+            if (isProcessing) return;
             const file = e.dataTransfer.files[0];
             if (file) handleFileSelect(file);
           }}
@@ -332,16 +355,23 @@ export function ImportBookmarks() {
                   <button
                     type="button"
                     onClick={handleImport}
-                    disabled={isProcessing}
+                    disabled={isProcessing || blocked}
                     className="px-6 py-2 rounded-lg font-bold text-white shadow hover:shadow-md transition disabled:opacity-50"
                     style={{ backgroundColor: "var(--coral)" }}
                   >
-                    {isProcessing ? "Importing..." : "Import Bookmarks"}
+                    {isProcessing
+                      ? "Importing..."
+                      : privateSave
+                      ? "Import privately"
+                      : personal.enabled
+                      ? "Import publicly"
+                      : "Import Bookmarks"}
                   </button>
                   <button
                     type="button"
                     onClick={() => {
                       setSelectedFile(null);
+                      setChoice(null);
                       setImportState({ status: "idle" });
                       if (fileInputRef.current) {
                         fileInputRef.current.value = "";
@@ -467,7 +497,10 @@ export function ImportBookmarks() {
         {importState.status === "complete" && importState.result && (
           <div className="mt-4 p-4 bg-green-50 border border-green-200 rounded-lg">
             <p className="text-green-800 font-medium">
-              Import complete ({importState.result.format} format)
+              Import complete ({importState.result.format}{" "}
+              format{personal.enabled
+                ? (privateResult.current ? " · Private" : " · Public")
+                : ""})
             </p>
             <ul className="text-sm text-green-700 mt-1 space-y-0.5">
               <li>{importState.result.imported} imported</li>
@@ -485,6 +518,12 @@ export function ImportBookmarks() {
         {importState.status === "error" && (
           <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-lg">
             <p className="text-red-800 font-medium">Import failed</p>
+            {privateResult.current && (
+              <p className="text-sm text-red-700">
+                Any links already imported remain private. Retry privately to
+                skip those links.
+              </p>
+            )}
             <p className="text-sm text-red-700 mt-1">
               {importState.message}
             </p>

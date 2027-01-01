@@ -85,8 +85,8 @@ export function PrivateBookmarks({ empty }: { empty: boolean; key?: string }) {
         </p>
         {personal.bookmarkDefault === "private" && (
           <p className="text-sm">
-            Imports are paused because they create public bookmarks. If you
-            disconnect, you’ll need to reconnect or choose Public to save.
+            If you disconnect, you’ll need to reconnect or choose Public to
+            save.
           </p>
         )}
       </fieldset>

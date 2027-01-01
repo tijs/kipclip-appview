@@ -4,6 +4,19 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.40.0] - 2027-01-01
+
+### Added
+
+- Pilot supporters can choose Private or Public for each bookmark import. The
+  choice starts with your account default. Private imports keep the dates,
+  titles, descriptions and tags from your file and skip duplicate links in your
+  private Space.
+
+### Security
+
+- Updated ws to 8.23.4 across runtimes.
+
 ## [0.39.0] - 2026-12-30
 
 ### Added

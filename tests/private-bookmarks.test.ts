@@ -565,3 +565,153 @@ Deno.test("reader saves privately with both flags, recovers lost writes and pres
     }
   }
 });
+
+Deno.test("private import binds destination, encrypts chunks, resumes after a lost response and skips duplicates", async () => {
+  const { _addTestAutoSupporter } = await import("../lib/atprotofans.ts");
+  _addTestAutoSupporter(did);
+  await initializeTables();
+  initOAuth(new URL("https://kipclip.test"));
+  const origin = getBaseUrl();
+  const handler = registerImportRoutes(new App()).handler();
+  const owner = fixture();
+  const client = privateClient();
+  const original = client.restore;
+  const env = ["PRIVATE_BOOKMARK_DIDS", "PRIVATE_BOOKMARK_READ_ONLY"].map((k) =>
+    [k, Deno.env.get(k)] as const
+  );
+  let publicCalls = 0;
+  const session = {
+    did,
+    handle: "demo.test",
+    makeRequest() {
+      publicCalls++;
+      throw Error("unexpected public call");
+    },
+  };
+  const headers = {
+    origin,
+    "X-Kipclip-Visibility": "private",
+    "X-Kipclip-Did": did,
+  };
+  const time = "2024-01-01T12:00:00.000Z";
+  const links = Array.from(
+    { length: 6 },
+    (_, i) => ({
+      href: "https://news.test/story/" + i,
+      description: "Private title " + i,
+      extended: "Private description",
+      tags: "art ART Secret",
+      time,
+    }),
+  );
+  const prepare = (extra = {}) => {
+    const data = new FormData();
+    data.append(
+      "file",
+      new File([
+        JSON.stringify([...links, {
+          href: links[0].href + "?utm_source=reader",
+        }, { href: fields.subject }]),
+      ], "pinboard.json"),
+    );
+    return handler(
+      new Request(origin + "/api/private-import", {
+        method: "POST",
+        headers: { ...headers, ...extra },
+        body: data,
+      }),
+    );
+  };
+  try {
+    Deno.env.delete("PRIVATE_BOOKMARK_READ_ONLY");
+    Deno.env.delete("PRIVATE_BOOKMARK_DIDS");
+    setTestSessionProvider(() => Promise.resolve({ session: session as any }));
+    assertEquals((await prepare()).status, 403);
+    Deno.env.set("PRIVATE_BOOKMARK_DIDS", did);
+    client.restore = () => Promise.resolve(owner as any);
+    const library = new PersonalLibrary(owner);
+    await library.mutate("create", fields);
+    assertEquals(
+      (await prepare({ "X-Kipclip-Did": "did:plc:other" })).status,
+      403,
+    );
+    assertEquals(
+      (await prepare({ origin: "https://other.invalid" })).status,
+      403,
+    );
+    links[5].time = "not a date";
+    assertEquals((await prepare()).status, 400);
+    assertEquals((await library.list()).length, 1);
+    links[5].time = time;
+    for (const entry of links.slice(1, 5)) entry.extended = "旅".repeat(10000);
+    const job = await (await prepare()).json();
+    assertEquals([job.total, job.toImport, job.skipped, job.totalChunks], [
+      8,
+      6,
+      2,
+      2,
+    ]);
+    const stored = async () =>
+      (await db.execute({
+        sql:
+          "SELECT j.tags,c.bookmarks FROM import_jobs j JOIN import_chunks c ON j.id=c.job_id WHERE j.id=? ORDER BY chunk_index",
+        args: [job.jobId],
+      })).rows;
+    const pending = await stored();
+    assertEquals(pending[0][0], "[]");
+    assert(!/Private title|news.test|Secret/.test(JSON.stringify(pending)));
+    const process = (extra = {}) =>
+      handler(
+        new Request(origin + "/api/import/" + job.jobId + "/process", {
+          method: "POST",
+          headers: { ...headers, ...extra },
+        }),
+      );
+    assertEquals(
+      (await process({ "X-Kipclip-Visibility": "public" })).status,
+      403,
+    );
+    const send = owner.makeRequest;
+    owner.makeRequest = (...args) => {
+      const response = send(...args);
+      if (args[1].includes("applyWrites")) throw Error("lost");
+      return response;
+    };
+    assertEquals((await process()).status, 503);
+    owner.makeRequest = send;
+    assertEquals((await library.list()).length, 6);
+    assertEquals((await stored())[0][1], pending[0][1]);
+    assertEquals((await (await process()).json()).totalImported, 5);
+    Deno.env.set("PRIVATE_BOOKMARK_READ_ONLY", "1");
+    assertEquals((await process()).status, 403);
+    Deno.env.delete("PRIVATE_BOOKMARK_READ_ONLY");
+    client.restore = () => Promise.resolve(null as any);
+    assertEquals((await process()).status, 403);
+    client.restore = () => Promise.resolve(owner as any);
+    const final = await (await process()).json();
+    assertEquals(final.result, {
+      total: 8,
+      imported: 6,
+      skipped: 2,
+      failed: 0,
+      format: "pinboard",
+    });
+    assertEquals((await stored()).map((r) => r[1]), ["[]", "[]"]);
+    assertEquals((await (await process()).json()).result, final.result);
+    const rows = await library.list();
+    assertEquals(rows.length, 7);
+    const entry = rows.find((b) => b.subject === links[0].href)!;
+    assertEquals(entry.title, links[0].description);
+    assertEquals(entry.createdAt, time);
+    assertEquals(entry.description, "Private description");
+    assertEquals(entry.tags, ["art", "Secret"]);
+    assertEquals((await (await prepare()).json()).result.skipped, 8);
+    assertEquals(publicCalls, 0);
+  } finally {
+    client.restore = original;
+    setTestSessionProvider(null);
+    for (const [k, v] of env) {
+      v === undefined ? Deno.env.delete(k) : Deno.env.set(k, v);
+    }
+  }
+});

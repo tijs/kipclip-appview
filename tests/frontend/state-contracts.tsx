@@ -1481,3 +1481,96 @@ Deno.test("reader defaults to private on each dialog and retries without adding 
     await view.close();
   }
 });
+
+Deno.test("imports use the account default per file and refresh only the chosen library", async () => {
+  const did = "did:plc:test";
+  const calls: string[] = [];
+  const view = await mount((url, init) => {
+    calls.push(url);
+    if (url === "/api/private-bookmarks") {
+      return Promise.resolve(
+        Response.json({ connected: true, readOnly: false, bookmarks: [] }),
+      );
+    }
+    if (url === "/api/initial-data") {
+      return Promise.resolve(
+        Response.json({ bookmarks: [], preferences: prefs, isSupporter: true }),
+      );
+    }
+    if (url === "/api/tags") {
+      return Promise.resolve(Response.json({ tags: [] }));
+    }
+    const headers = new Headers(init?.headers);
+    assertEquals(headers.get("X-Kipclip-Did"), did);
+    const privateSave = url.includes("private-");
+    assertEquals(
+      headers.get("X-Kipclip-Visibility"),
+      privateSave ? "private" : "public",
+    );
+    if (url.endsWith("/process")) {
+      return Promise.resolve(
+        Response.json({
+          success: true,
+          done: true,
+          result: {
+            format: "pinboard",
+            imported: 1,
+            skipped: 0,
+            failed: 0,
+            total: 1,
+          },
+        }),
+      );
+    }
+    return Promise.resolve(
+      Response.json({
+        success: true,
+        jobId: privateSave ? "private-123" : "123",
+        totalChunks: 1,
+        toImport: 1,
+        skipped: 0,
+        format: "pinboard",
+      }),
+    );
+  }, React.createElement(ImportBookmarks));
+  try {
+    await act(() =>
+      view.api.setSession({
+        did,
+        handle: "test",
+        privateBookmarks: true,
+        bookmarkDefault: "private",
+      })
+    );
+    await act(() => view.api.loadInitialData());
+    const root = view.root.root;
+    const radios = () => root.findAllByProps({ name: "visibility" });
+    const run = async (label: string) => {
+      await act(() =>
+        root.findByProps({ type: "file" }).props.onChange({
+          target: { files: [new File(["[]"], "pinboard.json")] },
+        })
+      );
+      await act(() =>
+        root.findAllByType("button").find((b) => b.children.includes(label))!
+          .props.onClick()
+      );
+    };
+    calls.length = 0;
+    assertEquals(radios()[1].props.checked, true);
+    await run("Import privately");
+    assertEquals(calls, [
+      "/api/private-import",
+      "/api/import/private-123/process",
+      "/api/private-bookmarks",
+    ]);
+    calls.length = 0;
+    await act(() => radios()[0].props.onChange());
+    await run("Import publicly");
+    assertEquals(calls.slice(0, 2), ["/api/import", "/api/import/123/process"]);
+    assertEquals(calls.includes("/api/initial-data"), true);
+    assertEquals(radios()[1].props.checked, true);
+  } finally {
+    await view.close();
+  }
+});
