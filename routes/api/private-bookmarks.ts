@@ -130,8 +130,14 @@ export function registerPrivateBookmarks(app: App<any>) {
       if (action !== "create" && action !== "edit" && action !== "delete") {
         return reply({}, 400);
       }
-      await library.mutate(action, item);
-      return reply({ saved: true });
+      const { rkey, annotated } = await library.mutate(action, item);
+      if (action === "delete") return reply({ saved: true, removed: item.uri });
+      // A failed readback must never invite a second create. Older clients
+      // and incomplete responses both fall back to a full refresh.
+      const bookmark = await library.readSaved(rkey, annotated).catch(() =>
+        undefined
+      );
+      return reply({ saved: true, bookmark });
     } catch (error) {
       if (error instanceof PrivateError) {
         return reply({ error: error.message }, error.status);

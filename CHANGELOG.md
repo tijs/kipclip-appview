@@ -4,6 +4,15 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.40.2] - 2027-01-01
+
+### Fixed
+
+- Private libraries can grow beyond 10,000 records. Large imports now make fewer
+  requests and keep their recovery points every five bookmarks.
+- Saving, editing or deleting a private bookmark normally updates the list
+  without reloading the entire library.
+
 ## [0.40.1] - 2027-01-01
 
 ### Changed

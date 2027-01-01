@@ -17,8 +17,6 @@ import type {
 export const spaceType = "com.kipclip.bookmarks";
 export const spaceKey = "personal";
 const pageSize = 100;
-const maxPages = 100;
-export const privateRecordLimit = pageSize * maxPages;
 const policy = "com.atproto.personalspace.policy";
 const tid = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/;
 
@@ -180,14 +178,12 @@ export class PersonalLibrary {
     return [this.space, this.owner.did, collection, key].join("/");
   }
 
-  async list(): Promise<PrivateBookmark[]> {
-    // The pinned OAuth client may ignore AbortSignal during token refresh.
-    // Bound the caller's wait and stop pagination even in that case.
-    const controller = new AbortController();
+  // Bound each round trip even when OAuth refresh ignores AbortSignal.
+  // A slow but progressing library can take many round trips.
+  private async timedRead<T>(request: Promise<T>): Promise<T> {
     let timer: ReturnType<typeof setTimeout>;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        controller.abort();
         reject(
           new PrivateError(
             504,
@@ -197,26 +193,25 @@ export class PersonalLibrary {
       }, DEFAULT_TIMEOUT_MS);
     });
     try {
-      return await Promise.race([this.readPages(controller.signal), timeout]);
+      return await Promise.race([request, timeout]);
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private async readPages(signal: AbortSignal): Promise<PrivateBookmark[]> {
-    if (!await this.verifySpace(false)) return [];
+  async list(): Promise<PrivateBookmark[]> {
+    if (!await this.timedRead(this.verifySpace(false))) return [];
     const bookmarks = new Map<string, Row>();
     const annotations = new Map<string, Row>();
     const cursors = new Set<string>();
     let cursor = "";
     do {
-      signal.throwIfAborted();
-      const page = await this.request("listRecords", {
+      const page = await this.timedRead(this.request("listRecords", {
         space: this.space,
         repo: this.owner.did,
         limit: String(pageSize),
         ...(cursor ? { cursor } : {}),
-      });
+      }));
       if (!Array.isArray(page.records)) throw new Error("Invalid page");
       for (const row of page.records as Row[]) {
         if (
@@ -231,11 +226,10 @@ export class PersonalLibrary {
         ) throw new Error("Invalid record");
         rows.set(row.rkey, row);
       }
-      cursor = page.cursor;
+      cursor = page.cursor ?? "";
       if (
-        cursor &&
-        (typeof cursor !== "string" || cursors.has(cursor) ||
-          cursors.size >= maxPages - 1)
+        typeof cursor !== "string" ||
+        (cursor && (!page.records.length || cursors.has(cursor)))
       ) {
         throw new PrivateError(
           502,
@@ -245,37 +239,76 @@ export class PersonalLibrary {
       cursors.add(cursor);
     } while (cursor);
     return Array.from(bookmarks.values(), (row) => {
-      const uri = this.uri(BOOKMARK_COLLECTION, row.rkey);
-      const annotation = annotations.get(row.rkey);
-      if (annotation && annotation.value.subject !== uri) {
-        throw new Error("Invalid annotation");
-      }
-      const item = {
-        uri,
-        cid: row.cid,
-        annotationCid: annotation?.cid ?? null,
-        subject: row.value.subject as string,
-        createdAt: row.value.createdAt as string,
-        tags: (row.value.tags ?? []) as string[],
-        description: annotation?.value.description as string | undefined,
-        title: (annotation?.value.title ?? "") as string,
-        note: (annotation?.value.note ?? "") as string,
-      };
-      checkFields(item);
-      if (typeof item.createdAt !== "string") throw new Error("Invalid date");
-      return item;
+      return this.toBookmark(row, annotations.get(row.rkey));
     }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  private toBookmark(row: Row, annotation?: Row): PrivateBookmark {
+    const uri = this.uri(BOOKMARK_COLLECTION, row.rkey);
+    if (annotation && annotation.value.subject !== uri) {
+      throw new Error("Invalid annotation");
+    }
+    const item = {
+      uri,
+      cid: row.cid,
+      annotationCid: annotation?.cid ?? null,
+      subject: row.value.subject as string,
+      createdAt: row.value.createdAt as string,
+      tags: (row.value.tags ?? []) as string[],
+      description: annotation?.value.description as string | undefined,
+      title: (annotation?.value.title ?? "") as string,
+      note: (annotation?.value.note ?? "") as string,
+    };
+    checkFields(item);
+    if (typeof item.createdAt !== "string") throw new Error("Invalid date");
+    return item;
+  }
+
+  // Read back just the committed pair, including the provider's new CIDs.
+  async readSaved(rkey: string, annotated: boolean) {
+    const read = async (collection: string): Promise<Row> => {
+      const row = await this.timedRead(this.request("getRecord", {
+        space: this.space,
+        repo: this.owner.did,
+        collection,
+        rkey,
+      }));
+      if (row.uri !== this.uri(collection, rkey) || !row.cid || !row.value) {
+        throw new Error("Invalid saved record");
+      }
+      return { ...row, rkey, collection };
+    };
+    const bookmark = await read(BOOKMARK_COLLECTION);
+    return this.toBookmark(
+      bookmark,
+      annotated ? await read(ANNOTATION_COLLECTION) : undefined,
+    );
   }
 
   // At most five pairs per atomic Space write. Dates and record keys were
   // fixed at prepare time so a lost response can be reconciled safely.
-  async importBatch(
+  async importChunk(
+    rows: (ImportedBookmark & { rkey: string })[],
+    recover: boolean,
+    beforeWrite: () => Promise<void>,
+    checkpoint: (count: number) => Promise<void>,
+  ) {
+    if (!await this.verifySpace(true)) {
+      throw new PrivateError(409, "Cannot import into this Space.");
+    }
+    for (let i = 0; i < rows.length; i += 5) {
+      await beforeWrite();
+      const batch = rows.slice(i, i + 5);
+      // Only the first outstanding write could have lost its response.
+      await this.importBatch(batch, recover && i === 0);
+      if (i + batch.length < rows.length) await checkpoint(i + batch.length);
+    }
+  }
+
+  private async importBatch(
     rows: (ImportedBookmark & { rkey: string })[],
     recover: boolean,
   ) {
-    if (rows.length > 5 || !await this.verifySpace(true)) {
-      throw new PrivateError(409, "Cannot import into this Space.");
-    }
     const target = { space: this.space, repo: this.owner.did };
     const writes = [];
     for (const row of rows) {
@@ -333,8 +366,14 @@ export class PersonalLibrary {
     }
   }
 
-  mutate(action: "create", item: PrivateFields): Promise<void>;
-  mutate(action: "edit" | "delete", item: PrivateBookmark): Promise<void>;
+  mutate(
+    action: "create",
+    item: PrivateFields,
+  ): Promise<{ rkey: string; annotated: boolean }>;
+  mutate(
+    action: "edit" | "delete",
+    item: PrivateBookmark,
+  ): Promise<{ rkey: string; annotated: boolean }>;
   async mutate(
     action: "create" | "edit" | "delete",
     item: PrivateFields & Partial<PrivateBookmark>,
@@ -415,5 +454,6 @@ export class PersonalLibrary {
       }
     }
     await this.request("applyWrites", {}, { ...target, writes });
+    return { rkey, annotated: writes.length > 1 };
   }
 }

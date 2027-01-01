@@ -31,7 +31,8 @@ const fields = {
   note: "Only me",
 };
 
-function fixture() {
+function fixture(pageSize = 1) {
+  let records: any[] = [];
   const rows = new Map<string, any>();
   let version = 0;
   let policy = "";
@@ -73,10 +74,12 @@ function fixture() {
       assertEquals(data.repo, did);
       if (name === "listRecords") {
         const page = Number(data.cursor ?? 0);
-        const records = [...rows.values()].reverse();
+        if (!page) records = [...rows.values()].reverse();
         return answer({
-          records: records.slice(page, page + 1),
-          cursor: page + 1 < records.length ? String(page + 1) : undefined,
+          records: records.slice(page, page + pageSize),
+          cursor: page + pageSize < records.length
+            ? String(page + pageSize)
+            : undefined,
         });
       }
       if (name === "getRecord") {
@@ -270,7 +273,7 @@ Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-
       assertEquals(response.status, 409);
     }
     assertEquals((await (await call("list")).json()).bookmarks, []);
-    assertEquals((await call("create", fields)).status, 200);
+    const created = await (await call("create", fields)).json();
     assertEquals(owner.rows.size, 2);
     const list = async () => {
       const res = await call("list");
@@ -278,17 +281,17 @@ Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-
       return (await res.json()).bookmarks;
     };
     const [item] = await list();
+    assertEquals(created.bookmark, item);
     assert(l.string({ format: "at-uri" }).safeParse(item.uri).success);
     assertEquals(item.tags, fields.tags);
     assertEquals(item.note, fields.note);
     assertEquals(item.title, fields.title);
-    assertEquals(
-      (await call("edit", { ...item, note: "updated" })).status,
-      200,
-    );
+    const edited = await (await call("edit", { ...item, note: "updated" }))
+      .json();
     assertEquals((await call("delete", item)).status, 409);
     const [updated] = await list();
     assertEquals(updated.note, "updated");
+    assertEquals(edited.bookmark, updated);
     assertEquals(
       (await call("delete", {
         ...updated,
@@ -300,7 +303,10 @@ Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-
     assertEquals((await call("delete", updated)).status, 403);
     assertEquals((await list()).length, 1);
     Deno.env.delete("PRIVATE_BOOKMARK_READ_ONLY");
-    assertEquals((await call("delete", updated)).status, 200);
+    assertEquals(
+      (await (await call("delete", updated)).json()).removed,
+      updated.uri,
+    );
     assertEquals(owner.rows.size, 0);
     client.signOut = () => Promise.resolve();
     assertEquals((await call("disconnect")).status, 200);
@@ -573,7 +579,7 @@ Deno.test("private import binds destination, encrypts chunks, resumes after a lo
   initOAuth(new URL("https://kipclip.test"));
   const origin = getBaseUrl();
   const handler = registerImportRoutes(new App()).handler();
-  const owner = fixture();
+  const owner = fixture(100);
   const client = privateClient();
   const original = client.restore;
   const env = ["PRIVATE_BOOKMARK_DIDS", "PRIVATE_BOOKMARK_READ_ONLY"].map((k) =>
@@ -595,7 +601,7 @@ Deno.test("private import binds destination, encrypts chunks, resumes after a lo
   };
   const time = "2024-01-01T12:00:00.000Z";
   const links = Array.from(
-    { length: 6 },
+    { length: 5000 },
     (_, i) => ({
       href: "https://news.test/story/" + i,
       description: "Private title " + i,
@@ -646,10 +652,10 @@ Deno.test("private import binds destination, encrypts chunks, resumes after a lo
     for (const entry of links.slice(1, 5)) entry.extended = "旅".repeat(10000);
     const job = await (await prepare()).json();
     assertEquals([job.total, job.toImport, job.skipped, job.totalChunks], [
-      8,
-      6,
+      5002,
+      5000,
       2,
-      2,
+      100,
     ]);
     const stored = async () =>
       (await db.execute({
@@ -671,41 +677,54 @@ Deno.test("private import binds destination, encrypts chunks, resumes after a lo
       (await process({ "X-Kipclip-Visibility": "public" })).status,
       403,
     );
+    let writes = 0;
     const send = owner.makeRequest;
     owner.makeRequest = (...args) => {
       const response = send(...args);
-      if (args[1].includes("applyWrites")) throw Error("lost");
+      if (args[1].includes("applyWrites") && ++writes === 2) {
+        throw Error("lost");
+      }
       return response;
     };
     assertEquals((await process()).status, 503);
     owner.makeRequest = send;
-    assertEquals((await library.list()).length, 6);
+    assertEquals((await library.list()).length, 11);
     assertEquals((await stored())[0][1], pending[0][1]);
-    assertEquals((await (await process()).json()).totalImported, 5);
+    assertEquals((await (await process()).json()).totalImported, 50);
     Deno.env.set("PRIVATE_BOOKMARK_READ_ONLY", "1");
     assertEquals((await process()).status, 403);
     Deno.env.delete("PRIVATE_BOOKMARK_READ_ONLY");
     client.restore = () => Promise.resolve(null as any);
     assertEquals((await process()).status, 403);
     client.restore = () => Promise.resolve(owner as any);
+    for (let i = 2; i < job.totalChunks; i++) {
+      const progress = await (await process()).json();
+      assertEquals(progress.totalImported, i * 50);
+    }
     const final = await (await process()).json();
+    assertEquals(
+      owner.calls.filter((name) => name === "applyWrites").length,
+      1001,
+    );
+    // One uncertain batch after the lost response and one after reconnect.
+    assertEquals(owner.calls.filter((name) => name === "getRecord").length, 20);
     assertEquals(final.result, {
-      total: 8,
-      imported: 6,
+      total: 5002,
+      imported: 5000,
       skipped: 2,
       failed: 0,
       format: "pinboard",
     });
-    assertEquals((await stored()).map((r) => r[1]), ["[]", "[]"]);
+    assertEquals((await stored()).map((r) => r[1]), Array(100).fill("[]"));
     assertEquals((await (await process()).json()).result, final.result);
     const rows = await library.list();
-    assertEquals(rows.length, 7);
+    assertEquals(rows.length, 5001);
     const entry = rows.find((b) => b.subject === links[0].href)!;
     assertEquals(entry.title, links[0].description);
     assertEquals(entry.createdAt, time);
     assertEquals(entry.description, "Private description");
     assertEquals(entry.tags, ["art", "Secret"]);
-    assertEquals((await (await prepare()).json()).result.skipped, 8);
+    assertEquals((await (await prepare()).json()).result.skipped, 5002);
     assertEquals(publicCalls, 0);
   } finally {
     client.restore = original;
@@ -713,5 +732,40 @@ Deno.test("private import binds destination, encrypts chunks, resumes after a lo
     for (const [k, v] of env) {
       v === undefined ? Deno.env.delete(k) : Deno.env.set(k, v);
     }
+  }
+});
+
+Deno.test("private reads reject broken pagination after receiving valid records", async () => {
+  const owner = fixture();
+  owner.setPolicy("com.atproto.personalspace.policy");
+  const send = owner.makeRequest;
+  for (
+    const badPage of [
+      { records: [], cursor: "next" },
+      { records: [{ collection: "other" }], cursor: "same" },
+      { records: [], cursor: 0 },
+    ]
+  ) {
+    owner.makeRequest = (...args) => {
+      if (!args[1].includes("listRecords")) return send(...args);
+      return Promise.resolve(
+        Response.json(
+          new URL(args[1]).searchParams.has("cursor") ? badPage : {
+            records: [{
+              collection: "community.lexicon.bookmarks.bookmark",
+              rkey: "3222222222222",
+              cid: "a",
+              value: { ...fields, createdAt: "2026-01-01T00:00:00Z" },
+            }],
+            cursor: "same",
+          },
+        ),
+      );
+    };
+    await assertRejects(
+      () => new PersonalLibrary(owner).list(),
+      PrivateError,
+      "Incomplete",
+    );
   }
 });

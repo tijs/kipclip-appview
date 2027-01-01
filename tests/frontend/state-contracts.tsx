@@ -1574,3 +1574,52 @@ Deno.test("imports use the account default per file and refresh only the chosen 
     await view.close();
   }
 });
+
+Deno.test("private mutations update search and tags without reloading the library", async () => {
+  const calls: string[] = [];
+  const did = "did:plc:test";
+  const item = {
+    ...bookmark("saved"),
+    title: "Test",
+    note: "",
+    annotationCid: null,
+    tags: ["Personal"],
+  };
+  const view = await mount((_path, init) => {
+    const { action, item: input } = JSON.parse(String(init?.body));
+    calls.push(action);
+    return Promise.resolve(Response.json(
+      action === "list"
+        ? { connected: true, readOnly: false, bookmarks: [] }
+        : action === "delete"
+        ? { saved: true, removed: input.uri }
+        : {
+          saved: true,
+          bookmark: { ...input, cid: "new", title: "Fetched title" },
+        },
+    ));
+  });
+  try {
+    await act(() =>
+      view.api.setSession({ did, handle: "test", privateBookmarks: true })
+    );
+    await act(() => view.api.personal.mutate("create", item));
+    await act(() => view.api.toggleTag("Personal"));
+    assertEquals(view.api.filteredBookmarks.map((row) => row.title), [
+      "Fetched title",
+    ]);
+    await act(() =>
+      view.api.personal.mutate("edit", {
+        ...item,
+        tags: ["Personal", "toread"],
+      })
+    );
+    assertEquals(view.api.personal.bookmarks.length, 1);
+    assertEquals(view.api.readingListBookmarks.length, 1);
+    await act(() => view.api.personal.mutate("delete", item));
+    assertEquals(view.api.personal.bookmarks, []);
+    assertEquals(calls, ["list", "create", "edit", "delete"]);
+  } finally {
+    await view.close();
+  }
+});

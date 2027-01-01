@@ -11,7 +11,6 @@ import { privateAccess } from "../../lib/private-bookmarks/auth.ts";
 import {
   checkPrivateImport,
   PrivateError,
-  privateRecordLimit,
 } from "../../lib/private-bookmarks/store.ts";
 import { withPrivateWriter } from "./private-bookmarks.ts";
 import type { App, Middleware } from "../../lib/http-app.ts";
@@ -183,7 +182,6 @@ export function registerImportRoutes(app: App<any>): App<any> {
       // and was the worst rate-limit offender during large Instapaper imports.
       const existingUrls = new Set<string>();
       const existingTagValues: string[] = [];
-      let privateRecords = 0;
       const usedKeys = new Set<string>();
       if (personal) {
         await withPrivateWriter(oauthSession.did, async (library) => {
@@ -192,7 +190,6 @@ export function registerImportRoutes(app: App<any>): App<any> {
             if (base) existingUrls.add(base);
             existingTagValues.push(...row.tags);
             usedKeys.add(row.uri.split("/").pop()!);
-            privateRecords += row.annotationCid ? 2 : 1;
           }
         });
       } else {
@@ -238,13 +235,6 @@ export function registerImportRoutes(app: App<any>): App<any> {
           if (row.createdAt) {
             row.createdAt = new Date(row.createdAt).toISOString();
           }
-          privateRecords += row.title || row.description ? 2 : 1;
-        }
-        if (privateRecords > privateRecordLimit) {
-          throw new PrivateError(
-            400,
-            "This import would exceed the private library’s current reading limit. Choose a smaller file.",
-          );
         }
       } else {
         const records = await fetchOwnerTagRecords(oauthSession);
@@ -410,8 +400,24 @@ export function registerImportRoutes(app: App<any>): App<any> {
       if (personal) {
         try {
           await withPrivateWriter(oauthSession.did, async (library) => {
-            if (!await renewImportChunk(chunk)) throw Error("Lease expired");
-            await library.importBatch(chunk.bookmarks, chunk.reclaimed);
+            const start = chunk.processedBookmarks;
+            await library.importChunk(
+              chunk.bookmarks.slice(start),
+              chunk.reclaimed,
+              async () => {
+                if (!await renewImportChunk(chunk)) {
+                  throw Error("Lease expired");
+                }
+              },
+              async (count) => {
+                const processed = start + count;
+                if (
+                  !await checkpointImportChunk(chunk, processed, processed, 0)
+                ) {
+                  throw Error("Import ownership changed");
+                }
+              },
+            );
           });
           chunkImported = chunk.bookmarks.length;
         } catch (error) {

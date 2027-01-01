@@ -14,8 +14,8 @@ const B32_CHARSET = "234567abcdefghijklmnopqrstuvwxyz";
  * Generate a TID for a specific timestamp (e.g. imported bookmark dates).
  * Uses a random clock ID to avoid collisions between imports.
  */
-export function generateTidForTimestamp(date: Date): string {
-  const timestampUs = BigInt(date.getTime()) * 1000n;
+export function generateTidForTimestamp(date: Date, offsetUs = 0): string {
+  const timestampUs = BigInt(date.getTime()) * 1000n + BigInt(offsetUs);
   const randomClockId = Math.floor(Math.random() * 1024);
   return encodeTid(timestampUs, randomClockId);
 }

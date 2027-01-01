@@ -55,20 +55,25 @@ export async function createImportJob(
   const personal = !!space;
   // A separate job namespace and non-JSON payload also fail closed on rollback.
   const id = (personal ? "private-" : "") + crypto.randomUUID();
-  const chunkSize = personal ? 5 : CHUNK_SIZE;
+  // Share one OAuth restore and Space check across ten atomic writes.
+  const chunkSize = personal ? 50 : CHUNK_SIZE;
   if (personal && tags.length) {
     throw Error("Private imports cannot create public tags");
   }
   const used = new Set<string>(space?.privateKeys);
+  // Exports commonly give thousands of links the same date. Spread their
+  // record keys across microseconds without changing the saved dates.
+  const nextOffset = new Map<number, number>();
   const planned = bookmarks.map((b) => {
     const createdAt = b.createdAt || new Date().toISOString();
     let rkey: string;
-    let offset = 0;
+    const date = new Date(createdAt);
+    const ms = date.getTime();
+    let offset = nextOffset.get(ms) ?? 0;
     do {
-      rkey = generateTidForTimestamp(
-        new Date(Date.parse(createdAt) + offset++),
-      );
+      rkey = generateTidForTimestamp(date, offset++);
     } while (used.has(rkey));
+    nextOffset.set(ms, offset);
     used.add(rkey);
     return { ...b, createdAt, rkey };
   });
@@ -296,6 +301,12 @@ export async function checkpointImportChunk(
   done = false,
 ): Promise<boolean> {
   return await db.transaction(async (tx) => {
+    // Use the persisted counters so replays and reclaimed leases only
+    // contribute their delta. Avoid scanning every chunk on each write.
+    const previous = await tx.execute({
+      sql: "SELECT imported, failed FROM import_chunks WHERE id = ?",
+      args: [chunk.id],
+    });
     const result = await tx.execute({
       sql:
         `UPDATE import_chunks SET processed_bookmarks = ?, imported = ?, failed = ?,
@@ -317,11 +328,15 @@ export async function checkpointImportChunk(
     if (result.rowsAffected !== 1) return false;
     await tx.execute({
       sql: `UPDATE import_jobs SET
-      imported = imported_baseline + (SELECT COALESCE(SUM(imported), 0) FROM import_chunks WHERE job_id = ?),
-      failed = failed_baseline + (SELECT COALESCE(SUM(failed), 0) FROM import_chunks WHERE job_id = ?),
-      processed_chunks = (SELECT COUNT(*) FROM import_chunks WHERE job_id = ? AND status = 'done'),
+      imported = imported + ?, failed = failed + ?,
+      processed_chunks = processed_chunks + ?,
       status = 'processing', updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-      args: [chunk.jobId, chunk.jobId, chunk.jobId, chunk.jobId],
+      args: [
+        imported - Number(previous.rows[0][0]),
+        failed - Number(previous.rows[0][1]),
+        Number(done),
+        chunk.jobId,
+      ],
     });
     return true;
   });

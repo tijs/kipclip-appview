@@ -99,7 +99,16 @@ export function usePrivateLibrary(
       if (!result.saved) {
         throw new Error("Private bookmark could not be saved.");
       }
-      if (id === generation.current) await refresh();
+      if (id !== generation.current) return;
+      const saved: PrivateBookmark | undefined = result.bookmark;
+      const uri = action === "delete" ? result.removed : saved?.uri;
+      if (!uri) return await refresh();
+      setSnapshot((previous) => {
+        if (!previous?.connected || previous.did !== did) return previous;
+        const bookmarks = previous.bookmarks.filter((row) => row.uri !== uri);
+        if (saved) bookmarks.unshift(saved);
+        return { ...previous, bookmarks };
+      });
     } catch (error) {
       if (id === generation.current) await refresh();
       throw error;
