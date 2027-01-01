@@ -426,8 +426,9 @@ release flow above:
 
 > **TAP builds are pinned since v0.24.38.** `tap-update.sh` no longer tracks
 > `origin/main`. It builds an immutable documented base sha
-> (`41278964ec8e3253e70d4e919dfb8e34211c543d`) plus the kipclip-owned downstream
-> patches in `deploy/tap/patches/`, refuses branch refs, fails loudly when a
+> (`4ba6ef97d53e13dbd9a59dda1a4aaba73ee0b392`) with the reviewed upstream
+> backoff fix. Other pins require the downstream patches in
+> `deploy/tap/patches/`. The updater refuses branch refs, fails loudly when a
 > patch stops applying cleanly, and records `.version` (source sha) +
 > `.patches.sha256` + `.binary.sha256` for the running binary — rollback
 > restores all three. Full runbook, rollback and post-deploy measurements:

@@ -2,18 +2,16 @@
 # Pull-based TAP update for kipclip's Hetzner box.
 #
 # TAP (`bluesky-social/indigo` `cmd/tap`) is the firehose subscriber that
-# feeds /api/sync/hook on the box. Upstream has no release cadence and no
-# fixed backoff bug, so this script builds an EXPLICIT, IMMUTABLE base
-# revision plus the kipclip-owned downstream patch — NEVER a silently
-# moving `origin/main`.
+# feeds /api/sync/hook on the box. Build an immutable, reviewed revision
+# rather than a moving `origin/main`. Older pins require the downstream patch.
 #
 # Since v0.24.38 (see deploy/tap/README.md):
 #   - Default build source is the documented, immutable upstream base
-#     revision TAP_DEFAULT_BASE_SHA + the patches in PATCH_DIR. The pin
+#     revision TAP_DEFAULT_BASE_SHA with the upstream backoff fix. The pin
 #     file (/etc/tap/tap-version) may override with ANOTHER COMMIT SHA only.
 #     Branch names and `origin/*` refs are refused — pinning a moving ref
 #     is how the retry-storm build silently changed under us.
-#   - The patch must apply cleanly on the checked-out base, or the build
+#   - For other pins the patch must apply cleanly, or the build
 #     FAILS (source drift is loud, never silently rebuilt).
 #   - .version records the SOURCE base sha; .patches.sha256 records the
 #     applied patches; .binary.sha256 records the installed binary sha.
@@ -60,13 +58,9 @@ set -euo pipefail
 REPO_URL="${TAP_UPDATE_REPO_URL:-https://github.com/bluesky-social/indigo.git}"
 PIN_FILE="${TAP_UPDATE_PIN_FILE:-/etc/tap/tap-version}"
 
-# The reviewed, immutable upstream base for the kipclip downstream patch
-# (verified byte-identical at patch time; see deploy/tap/patches/*.patch):
-#   cmd/tap/util.go backoff() overflow fix, base = upstream main
-#   41278964ec8e3253e70d4e919dfb8e34211c543d (2026-09-03).
-# Upstream has no fix as of 2026-09-11; do not bump without re-reviewing
-# the patch against the new base.
-TAP_DEFAULT_BASE_SHA="41278964ec8e3253e70d4e919dfb8e34211c543d"
+# Reviewed immutable revision of Indigo PR #1519, with bounded backoff.
+TAP_UPSTREAM_BACKOFF_SHA="4ba6ef97d53e13dbd9a59dda1a4aaba73ee0b392"
+TAP_DEFAULT_BASE_SHA="$TAP_UPSTREAM_BACKOFF_SHA"
 
 # Paths are env-overridable so staging dry-runs (and the regression tests)
 # can exercise the full flow without touching /var/lib/tap or /opt/tap.
@@ -461,12 +455,14 @@ main() {
   sudo -u "$TAP_USER" git -C "$BUILD_DIR" reset --hard --quiet "$DESIRED_SHA"
   sudo -u "$TAP_USER" git -C "$BUILD_DIR" clean -fdx
 
-  apply_patches
-
   # Compute the patch fingerprint now so the already-on-this-build short
   # circuit can compare apples to apples.
   local PATCHES_FP=""
-  if [[ -f "${TAP_BIN_DIR}/.patches.sha256.new" ]]; then
+  if [[ "$DESIRED_SHA" == "$TAP_UPSTREAM_BACKOFF_SHA" ]]; then
+    PATCHES_FP="upstream"
+    sublog "reviewed upstream backoff fix; no downstream patch needed"
+  else
+    apply_patches
     PATCHES_FP="$(tr -d '[:space:]' < "${TAP_BIN_DIR}/.patches.sha256.new")"
     rm -f "${TAP_BIN_DIR}/.patches.sha256.new"
   fi
