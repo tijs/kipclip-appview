@@ -1623,3 +1623,303 @@ Deno.test("private mutations update search and tags without reloading the librar
     await view.close();
   }
 });
+
+const pilot = { did: "did:plc:test", handle: "test", privateBookmarks: true };
+const privateRow = {
+  ...bookmark("same"),
+  uri:
+    "at:space/did:plc:test/com.kipclip.bookmarks/personal/did:plc:test/community.lexicon.bookmarks.bookmark/same",
+  tags: ["Secret"],
+  title: "Private title",
+  note: "My note",
+  annotationCid: "note",
+};
+Deno.test("bulk selects both copies of a URL and retries only the unconfirmed private delete", async () => {
+  const calls: string[] = [];
+  let attempts = 0;
+  const view = await mount((path, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (path === "/api/tags") {
+      return Promise.resolve(Response.json({ tags: [] }));
+    }
+    calls.push(path);
+    if (body.action === "list") {
+      return Promise.resolve(
+        Response.json({
+          connected: true,
+          readOnly: false,
+          bookmarks: [privateRow],
+        }),
+      );
+    }
+    if (path === "/api/bookmarks/bulk") {
+      assertEquals(body, { action: "delete", uris: [bookmark("same").uri] });
+      return Promise.resolve(
+        Response.json({ success: true, deletedUris: body.uris }),
+      );
+    }
+    assertEquals(body.item.items, [{
+      uri: privateRow.uri,
+      cid: "same",
+      annotationCid: "note",
+    }]);
+    assertEquals(body.item.change, { action: "delete" });
+    attempts++;
+    return Promise.resolve(
+      Response.json({
+        updated: [],
+        removed: attempts === 1 ? [] : [privateRow.uri],
+      }),
+    );
+  }, React.createElement(BookmarkList));
+  const click = async (label: string) =>
+    await act(() =>
+      view.root.root.findAllByType("button").find((b: any) =>
+        b.children.includes(label)
+      ).props.onClick()
+    );
+  try {
+    await act(() => view.api.setSession(pilot));
+    await act(() => view.api.setBookmarks([bookmark("same")]));
+    await act(() =>
+      view.root.root.findByProps({ "aria-label": "Select bookmarks" }).props
+        .onClick()
+    );
+    await act(() =>
+      view.root.root.findByProps({
+        "aria-label": "Select private bookmark Private title",
+      }).props.onChange()
+    );
+    await click("Select All");
+    await click("Delete");
+    await click("Yes");
+    assertEquals(view.api.bookmarks, []);
+    assertEquals(view.api.personal.bookmarks.length, 1);
+    await click("Retry failed");
+    assertEquals(view.api.personal.bookmarks, []);
+    assertEquals(calls, [
+      "/api/private-bookmarks",
+      "/api/bookmarks/bulk",
+      "/api/private-bookmarks",
+      "/api/private-bookmarks",
+    ]);
+  } finally {
+    await view.close();
+  }
+});
+
+Deno.test("private-only tag rename in both sidebar layouts follows the filter without public writes", async () => {
+  const calls: string[] = [];
+  const view = await mount((path, init) => {
+    calls.push(path);
+    const body = JSON.parse(String(init?.body));
+    if (body.action === "list") {
+      return Promise.resolve(
+        Response.json({
+          connected: true,
+          readOnly: false,
+          bookmarks: [privateRow],
+        }),
+      );
+    }
+    assertEquals(body.item.change, {
+      action: "rename",
+      from: "Secret",
+      to: "Quiet reading",
+    });
+    return Promise.resolve(
+      Response.json({
+        updated: [{
+          uri: privateRow.uri,
+          cid: "next",
+          tags: ["Quiet reading"],
+        }],
+        removed: [],
+      }),
+    );
+  }, React.createElement(TagSidebar));
+  try {
+    await act(() => view.api.setSession(pilot));
+    await act(() => view.api.toggleTag("Secret"));
+    const edit = view.root.root.findAllByProps({
+      "aria-label": "Edit tag Secret",
+    });
+    assertEquals(edit.length, 2);
+    await act(() => edit[0].props.onClick({ stopPropagation() {} }));
+    await act(() =>
+      view.root.root.findByProps({ id: "tag-value" }).props.onChange({
+        target: { value: "Quiet reading" },
+      })
+    );
+    await act(() =>
+      view.root.root.findByType("form").props.onSubmit({ preventDefault() {} })
+    );
+    assertEquals(view.api.tags, []);
+    assertEquals(view.api.personal.bookmarks[0].note, "My note");
+    assertEquals(view.api.personal.bookmarks[0].tags, ["Quiet reading"]);
+    assertEquals(view.api.filteredBookmarks.length, 1);
+    assertEquals([...view.api.selectedTags], ["quiet reading"]);
+    assertEquals(calls, ["/api/private-bookmarks", "/api/private-bookmarks"]);
+  } finally {
+    toast.dismiss();
+    await view.close();
+  }
+});
+
+Deno.test("mixed tag rename keeps the public tag until all private matches succeed", async () => {
+  const tag = {
+    uri: "at://did:plc:test/com.kipclip.tag/x",
+    cid: "old",
+    value: "SECRET",
+    createdAt: privateRow.createdAt,
+  };
+  const attempts: string[][] = [];
+  const calls: string[] = [];
+  let saved = 0;
+  const view = await mount(
+    (path, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      calls.push(path);
+      if (body.action === "list") {
+        return Promise.resolve(
+          Response.json({
+            connected: true,
+            readOnly: false,
+            bookmarks: [privateRow, {
+              ...privateRow,
+              uri: privateRow.uri + "2",
+            }],
+          }),
+        );
+      }
+      if (body.action === "bulk") {
+        attempts.push(body.item.items.map((row: any) => row.uri));
+        const uri = body.item.items[0].uri;
+        return Promise.resolve(
+          Response.json({
+            updated: [{ uri, cid: "changed", tags: ["updated"] }],
+            removed: [],
+          }),
+        );
+      }
+      if (path === "/api/bookmarks") {
+        return Promise.resolve(
+          Response.json({ bookmarks: [] }),
+        );
+      }
+      assertEquals(new Headers(init?.headers).get("X-Kipclip-Tag"), tag.uri);
+      assertEquals(body, { value: "updated" });
+      return Promise.resolve(
+        Response.json({ tag: { ...tag, value: "updated" } }),
+      );
+    },
+    React.createElement(EditTag, {
+      tag,
+      onClose: () => {},
+      onTagUpdated: () => {
+        saved++;
+      },
+      onTagDeleted: () => {},
+    }),
+  );
+  const submit = async () =>
+    await act(() =>
+      view.root.root.findByType("form").props.onSubmit({ preventDefault() {} })
+    );
+  try {
+    await act(() => view.api.setSession(pilot));
+    await act(() => view.api.setTags([tag]));
+    await act(() => view.api.personal.setFilter("public"));
+    await act(() =>
+      view.root.root.findByProps({ id: "tag-value" }).props.onChange({
+        target: { value: "updated" },
+      })
+    );
+    await submit();
+    assertEquals(saved, 0);
+    assertEquals(calls, ["/api/private-bookmarks", "/api/private-bookmarks"]);
+    await submit();
+    assertEquals(attempts, [[privateRow.uri, privateRow.uri + "2"], [
+      privateRow.uri + "2",
+    ]]);
+    assertEquals(saved, 1);
+    assertEquals(view.api.personal.bookmarks.map((row) => row.tags), [[
+      "updated",
+    ], ["updated"]]);
+  } finally {
+    await view.close();
+  }
+});
+
+Deno.test("mixed tag addition never suggests or posts private data to public endpoints", async () => {
+  const { TagInput } = await import("../../frontend/components/TagInput.tsx");
+  const publicRow = bookmark("same");
+  const publicRequests: unknown[] = [];
+  const view = await mount((path, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (path === "/api/tags") {
+      return Promise.resolve(Response.json({ tags: [] }));
+    }
+    if (body.action === "list") {
+      return Promise.resolve(
+        Response.json({
+          connected: true,
+          readOnly: false,
+          bookmarks: [privateRow],
+        }),
+      );
+    }
+    if (path === "/api/bookmarks/bulk") {
+      publicRequests.push(body);
+      return Promise.resolve(
+        Response.json({ bookmarks: [{ ...publicRow, tags: ["Shared"] }] }),
+      );
+    }
+    assertEquals(body.item.change, { action: "add-tags", tags: ["Shared"] });
+    return Promise.resolve(
+      Response.json({
+        removed: [],
+        updated: [{
+          uri: privateRow.uri,
+          cid: "new",
+          tags: ["Secret", "Shared"],
+        }],
+      }),
+    );
+  }, React.createElement(BookmarkList));
+  const click = async (label: string) =>
+    await act(() =>
+      view.root.root.findAllByType("button").find((b: any) =>
+        b.children.includes(label)
+      ).props.onClick()
+    );
+  try {
+    await act(() => view.api.setSession(pilot));
+    await act(() => view.api.setBookmarks([publicRow]));
+    await act(() =>
+      view.root.root.findByProps({ "aria-label": "Select bookmarks" }).props
+        .onClick()
+    );
+    await act(() =>
+      view.root.root.findByProps({
+        "aria-label": "Select private bookmark Private title",
+      }).props.onChange()
+    );
+    await click("Select All");
+    await click("Add Tag");
+    const tags = view.root.root.findByType(TagInput).props;
+    assertEquals(tags.availableTags, []);
+    assertEquals(tags.remember, false);
+    await act(() => tags.onTagsChange(["Shared"]));
+    await click("Add Tags");
+    assertEquals(publicRequests, [{
+      action: "add-tags",
+      uris: [publicRow.uri],
+      tags: ["Shared"],
+    }]);
+    assertEquals(view.api.bookmarks[0].tags, ["Shared"]);
+    assertEquals(view.api.personal.bookmarks[0].tags, ["Secret", "Shared"]);
+  } finally {
+    await view.close();
+  }
+});

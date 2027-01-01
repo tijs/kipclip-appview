@@ -127,6 +127,9 @@ export function registerPrivateBookmarks(app: App<any>) {
           403,
         );
       }
+      if (action === "bulk") {
+        return reply(await library.bulk(item?.items, item?.change));
+      }
       if (action !== "create" && action !== "edit" && action !== "delete") {
         return reply({}, 400);
       }

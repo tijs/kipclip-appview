@@ -45,7 +45,7 @@ function useIncrementalRender(total: number, pageSize = 100) {
   // /api/initial-data streams in another batched flush — each remount
   // grows the rendered list by `pageSize - 50` rows and torches CLS.
   useEffect(() => {
-    setVisible((v) => (v > total ? Math.min(pageSize, total) : v));
+    setVisible((v) => (v > total ? pageSize : v));
   }, [total, pageSize]);
 
   return { visible, sentinelRef };
@@ -54,21 +54,21 @@ function useIncrementalRender(total: number, pageSize = 100) {
 /** Find tags from deleted bookmarks that no remaining bookmark uses. */
 function findOrphanedTags(
   deletedBookmarks: EnrichedBookmark[],
-  remainingBookmarks: EnrichedBookmark[],
+  remainingBookmarks: Pick<EnrichedBookmark, "tags">[],
   allTags: EnrichedTag[],
 ): EnrichedTag[] {
   const candidates = new Set<string>();
   for (const b of deletedBookmarks) {
-    b.tags?.forEach((t) => candidates.add(t));
+    b.tags?.forEach((t) => candidates.add(t.toLowerCase()));
   }
   if (candidates.size === 0) return [];
 
   for (const b of remainingBookmarks) {
-    b.tags?.forEach((t) => candidates.delete(t));
+    b.tags?.forEach((t) => candidates.delete(t.toLowerCase()));
   }
   if (candidates.size === 0) return [];
 
-  return allTags.filter((t) => candidates.has(t.value));
+  return allTags.filter((t) => candidates.has(t.value.toLowerCase()));
 }
 
 function BookmarkSearchField({
@@ -121,6 +121,8 @@ function BookmarkSearchField({
 
 export function BookmarkList() {
   const {
+    session,
+    applyPublicBulk,
     bookmarks: allBookmarks,
     filteredBookmarks: bookmarks,
     totalBookmarks,
@@ -233,11 +235,7 @@ export function BookmarkList() {
   }, []);
 
   function selectAll() {
-    setSelectedUris(
-      new Set(
-        bookmarks.filter((b) => b.visibility !== "private").map((b) => b.uri),
-      ),
-    );
+    setSelectedUris(new Set(bookmarks.map((b) => b.uri)));
   }
 
   function deselectAll() {
@@ -247,6 +245,35 @@ export function BookmarkList() {
   function exitSelectMode() {
     setIsSelectMode(false);
     setSelectedUris(new Set());
+  }
+
+  useEffect(() => {
+    exitSelectMode();
+  }, [session?.did, personal.filter, bookmarkSearchQuery]);
+
+  function finishBulk(
+    deletedUris: string[],
+    updated: EnrichedBookmark[],
+    failed: string[] = [],
+  ) {
+    if (deletedUris.length || updated.length) {
+      applyPublicBulk(deletedUris, updated);
+      void loadTags().catch(() => toast.error("Refresh to load updated tags."));
+    }
+    if (failed.length) setSelectedUris(new Set(failed));
+    else exitSelectMode();
+    if (deletedUris.length) {
+      const removed = new Set(deletedUris);
+      const orphaned = findOrphanedTags(
+        allBookmarks.filter((row) => removed.has(row.uri)),
+        [
+          ...allBookmarks.filter((row) => !removed.has(row.uri)),
+          ...personal.bookmarks,
+        ],
+        publicTags,
+      );
+      if (orphaned.length) setOrphanedTags(orphaned);
+    }
   }
 
   // Escape key exits select mode
@@ -380,7 +407,10 @@ export function BookmarkList() {
     setDetailBookmark(null);
 
     if (deleted?.tags?.length) {
-      const orphaned = findOrphanedTags([deleted], remaining, publicTags);
+      const orphaned = findOrphanedTags([deleted], [
+        ...remaining,
+        ...personal.bookmarks,
+      ], publicTags);
       if (orphaned.length > 0) setOrphanedTags(orphaned);
     }
     toast("Bookmark deleted");
@@ -408,7 +438,11 @@ export function BookmarkList() {
       }
 
       // Check if tag already exists
-      if (bookmark.tags?.includes(tagValue)) {
+      if (
+        bookmark.tags?.some((tag) =>
+          tag.toLowerCase() === tagValue.toLowerCase()
+        )
+      ) {
         return; // Skip if already tagged
       }
 
@@ -852,16 +886,11 @@ export function BookmarkList() {
                     isDragOver={dragOverBookmark === bookmark.uri}
                     imageError={imageErrors.has(bookmark.uri)}
                     dateFormat={dateFormat}
-                    isSelectMode={isSelectMode &&
-                      bookmark.visibility !== "private"}
+                    isSelectMode={isSelectMode}
                     isSelected={selectedUris.has(bookmark.uri)}
                     onClick={() =>
                       isSelectMode
-                        ? bookmark.visibility === "private"
-                          ? toast(
-                            "Bulk actions currently apply to public bookmarks only.",
-                          )
-                          : toggleSelection(bookmark.uri)
+                        ? toggleSelection(bookmark.uri)
                         : setDetailBookmark(bookmark)}
                     onTagClick={toggleTag}
                     onDragOver={(e) => {
@@ -958,53 +987,14 @@ export function BookmarkList() {
       {isSelectMode && selectedUris.size > 0 && (
         <BulkActionToolbar
           selectedCount={selectedUris.size}
-          totalCount={bookmarks.filter((b) => b.visibility !== "private")
-            .length}
+          totalCount={bookmarks.length}
           selectedUris={selectedUris}
-          bookmarks={bookmarks.filter((b) => b.visibility !== "private")}
+          bookmarks={bookmarks}
           availableTags={publicTags}
           onSelectAll={selectAll}
           onDeselectAll={deselectAll}
-          onComplete={(deletedUris, updatedBookmarks) => {
-            const deletedSet = new Set(deletedUris);
-            const deleted = allBookmarks.filter((b) => deletedSet.has(b.uri));
-            const remaining = allBookmarks.filter(
-              (b) => !deletedSet.has(b.uri),
-            );
-            for (const uri of deletedUris) deleteBookmark(uri);
-            for (const b of updatedBookmarks) updateBookmark(b);
-            loadTags();
-            exitSelectMode();
-
-            if (deletedUris.length > 0) {
-              const orphaned = findOrphanedTags(
-                deleted,
-                remaining,
-                publicTags,
-              );
-              if (orphaned.length > 0) setOrphanedTags(orphaned);
-            }
-          }}
-          onPartialFailure={(deletedUris, updatedBookmarks, failedUris) => {
-            const deletedSet = new Set(deletedUris);
-            const deleted = allBookmarks.filter((b) => deletedSet.has(b.uri));
-            const remaining = allBookmarks.filter(
-              (b) => !deletedSet.has(b.uri),
-            );
-            for (const uri of deletedUris) deleteBookmark(uri);
-            for (const b of updatedBookmarks) updateBookmark(b);
-            loadTags();
-            setSelectedUris(new Set(failedUris));
-
-            if (deletedUris.length > 0) {
-              const orphaned = findOrphanedTags(
-                deleted,
-                remaining,
-                publicTags,
-              );
-              if (orphaned.length > 0) setOrphanedTags(orphaned);
-            }
-          }}
+          onComplete={finishBulk}
+          onPartialFailure={finishBulk}
         />
       )}
     </div>

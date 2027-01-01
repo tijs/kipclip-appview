@@ -3,11 +3,12 @@
  * Appears at the bottom of the viewport when bookmarks are selected.
  */
 
-import { useState } from "react";
+import { useApp } from "../context/AppContext.tsx";
+import type { PrivateBulkChange } from "../../shared/private-bookmarks.ts";
+import { useMemo, useState } from "react";
 import { BulkTagModal } from "./BulkTagModal.tsx";
 import { apiPost } from "../utils/api.ts";
 import type {
-  BulkOperationRequest,
   BulkOperationResponse,
   EnrichedBookmark,
   EnrichedTag,
@@ -48,66 +49,94 @@ export function BulkActionToolbar({
   const [tagModal, setTagModal] = useState<"add" | "remove" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const allSelected = selectedCount === totalCount;
-  const uris = [...selectedUris];
-  const selectedBookmarks = bookmarks.filter((b) => selectedUris.has(b.uri));
-
-  async function handleDelete() {
-    setIsLoading(true);
-    setError(null);
-    setConfirmDelete(false);
-    try {
-      const body: BulkOperationRequest = { action: "delete", uris };
-      const res = await apiPost("/api/bookmarks/bulk", body);
-      const data: BulkOperationResponse = await res.json();
-
-      if (data.success) {
-        onComplete(data.deletedUris || uris, []);
-      } else if (data.succeeded > 0) {
-        const deletedSet = new Set(data.deletedUris || []);
-        const failedUris = uris.filter((u) => !deletedSet.has(u));
-        setError(`${data.succeeded} deleted, ${data.failed} failed`);
-        onPartialFailure(
-          data.deletedUris || [],
-          [],
-          failedUris,
-        );
-      } else {
-        setError(data.errors?.[0] || "Delete failed");
-      }
-    } catch (err: any) {
-      setError(err.message || "Delete failed");
-    } finally {
-      setIsLoading(false);
+  const { personal, libraryTags } = useApp();
+  const [progress, setProgress] = useState(0);
+  const [retry, setRetry] = useState<
+    | {
+      change: Exclude<PrivateBulkChange, { action: "rename" }>;
+      uris: string[];
     }
-  }
+    | null
+  >(null);
+  const { selectedBookmarks, privateUris, publicUris } = useMemo(() => {
+    const selectedBookmarks = bookmarks.filter((b) => selectedUris.has(b.uri));
+    const privateUris = selectedBookmarks.filter((b) =>
+      b.visibility === "private"
+    ).map((b) => b.uri);
+    const publicUris = selectedBookmarks.filter((b) =>
+      b.visibility !== "private"
+    )
+      .map((b) => b.uri);
+    return { selectedBookmarks, privateUris, publicUris };
+  }, [bookmarks, selectedUris]);
+  const missing = selectedBookmarks.length !== selectedCount;
+  const blocked = missing || (privateUris.length > 0 &&
+    (!personal.connected || personal.readOnly));
+  const canRetry = retry && retry.uris.length === selectedCount &&
+    retry.uris.every((uri) => selectedUris.has(uri));
+  const allSelected = selectedCount === totalCount;
 
-  async function handleTagOperation(tags: string[], mode: "add" | "remove") {
+  async function run(change: Exclude<PrivateBulkChange, { action: "rename" }>) {
+    if (blocked || isLoading) {
+      return;
+    }
     setIsLoading(true);
     setError(null);
+    setProgress(0);
+    setConfirmDelete(false);
     setTagModal(null);
+    const deleted: string[] = [];
+    const updated: EnrichedBookmark[] = [];
+    const failed = new Set(selectedUris);
     try {
-      const action = mode === "add" ? "add-tags" : "remove-tags";
-      const body: BulkOperationRequest = { action, uris, tags };
-      const res = await apiPost("/api/bookmarks/bulk", body);
-      const data: BulkOperationResponse = await res.json();
-
-      if (data.success) {
-        onComplete([], data.bookmarks || []);
-      } else if (data.succeeded > 0) {
-        setError(`${data.succeeded} updated, ${data.failed} failed`);
-        const updatedUris = new Set(
-          (data.bookmarks || []).map((b) => b.uri),
-        );
-        const failedUris = uris.filter((u) => !updatedUris.has(u));
-        onPartialFailure([], data.bookmarks || [], failedUris);
-      } else {
-        setError(data.errors?.[0] || "Operation failed");
+      if (publicUris.length) {
+        const response = await apiPost("/api/bookmarks/bulk", {
+          ...change,
+          uris: publicUris,
+        });
+        const data: BulkOperationResponse = await response.json();
+        if (response.ok) {
+          const allowed = new Set(publicUris);
+          for (const uri of data.deletedUris ?? []) {
+            if (allowed.has(uri)) {
+              deleted.push(uri);
+              failed.delete(uri);
+            }
+          }
+          for (const row of data.bookmarks ?? []) {
+            if (allowed.has(row.uri)) {
+              updated.push(row);
+              failed.delete(row.uri);
+            }
+          }
+        }
+        setProgress(publicUris.length);
       }
-    } catch (err: any) {
-      setError(err.message || "Operation failed");
+      if (privateUris.length) {
+        const missed = new Set(
+          await personal.bulk(
+            privateUris,
+            change,
+            (n) => setProgress(publicUris.length + n),
+          ),
+        );
+        for (const uri of privateUris) if (!missed.has(uri)) failed.delete(uri);
+      }
+    } catch {
+      // Unconfirmed operations stay selected. Never send them to the other store.
     } finally {
       setIsLoading(false);
+      if (failed.size) {
+        setError(
+          `${
+            selectedCount - failed.size
+          } completed, ${failed.size} unconfirmed. Check the selected bookmarks before retrying.`,
+        );
+        setRetry({ change, uris: [...failed] });
+        onPartialFailure(deleted, updated, [...failed]);
+      } else {
+        onComplete(deleted, updated);
+      }
     }
   }
 
@@ -123,7 +152,11 @@ export function BulkActionToolbar({
           className="text-sm font-medium text-gray-700 whitespace-nowrap"
           aria-live="polite"
         >
-          {selectedCount} selected
+          {isLoading
+            ? `${progress} of ${selectedCount}`
+            : privateUris.length
+            ? `${publicUris.length} public, ${privateUris.length} private`
+            : `${selectedCount} selected`}
         </span>
 
         <div className="w-px h-6 bg-gray-200 hidden sm:block" />
@@ -131,12 +164,12 @@ export function BulkActionToolbar({
         {/* Select all / Deselect all */}
         <button
           type="button"
-          onClick={allSelected ? onDeselectAll : onSelectAll}
+          onClick={allSelected || missing ? onDeselectAll : onSelectAll}
           className="text-sm whitespace-nowrap"
           style={{ color: "var(--coral)" }}
           disabled={isLoading}
         >
-          {allSelected ? "Deselect All" : "Select All"}
+          {allSelected || missing ? "Deselect All" : "Select All"}
         </button>
 
         <div className="w-px h-6 bg-gray-200 hidden sm:block" />
@@ -146,7 +179,7 @@ export function BulkActionToolbar({
           type="button"
           onClick={() => setTagModal("add")}
           className="text-sm text-gray-700 hover:text-gray-900 whitespace-nowrap"
-          disabled={isLoading}
+          disabled={isLoading || blocked}
         >
           Add Tag
         </button>
@@ -154,7 +187,7 @@ export function BulkActionToolbar({
           type="button"
           onClick={() => setTagModal("remove")}
           className="text-sm text-gray-700 hover:text-gray-900 whitespace-nowrap"
-          disabled={isLoading}
+          disabled={isLoading || blocked}
         >
           Remove Tag
         </button>
@@ -167,9 +200,9 @@ export function BulkActionToolbar({
               </span>
               <button
                 type="button"
-                onClick={handleDelete}
+                onClick={() => run({ action: "delete" })}
                 className="px-2 py-1 text-xs text-white bg-red-600 rounded hover:bg-red-700"
-                disabled={isLoading}
+                disabled={isLoading || blocked}
               >
                 {isLoading ? "..." : "Yes"}
               </button>
@@ -177,7 +210,7 @@ export function BulkActionToolbar({
                 type="button"
                 onClick={() => setConfirmDelete(false)}
                 className="px-2 py-1 text-xs text-gray-600 bg-gray-100 rounded hover:bg-gray-200"
-                disabled={isLoading}
+                disabled={isLoading || blocked}
               >
                 No
               </button>
@@ -188,7 +221,7 @@ export function BulkActionToolbar({
               type="button"
               onClick={() => setConfirmDelete(true)}
               className="text-sm text-red-600 hover:text-red-800 whitespace-nowrap"
-              disabled={isLoading}
+              disabled={isLoading || blocked}
             >
               Delete
             </button>
@@ -203,10 +236,35 @@ export function BulkActionToolbar({
           />
         )}
 
-        {error && (
+        {blocked && (
+          <span role="alert">
+            {missing
+              ? "Some bookmarks are no longer available. Select again."
+              : "Private bookmarks are read-only. Deselect them to continue."}
+          </span>
+        )}
+        {canRetry && error && (
           <>
             <div className="w-px h-6 bg-gray-200 hidden sm:block" />
-            <span className="text-sm text-red-600">{error}</span>
+            <div role="alert" className="text-sm text-red-600">
+              {error}
+              <ul className="max-h-24 overflow-auto">
+                {selectedBookmarks.map((row) => (
+                  <li key={row.uri}>
+                    {row.visibility === "private" ? "Private" : "Public"} ·{" "}
+                    {row.title || row.subject}
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className="underline"
+                disabled={isLoading || blocked}
+                onClick={() => run(retry.change)}
+              >
+                Retry failed
+              </button>
+            </div>
           </>
         )}
       </div>
@@ -216,8 +274,12 @@ export function BulkActionToolbar({
         <BulkTagModal
           mode={tagModal}
           selectedBookmarks={selectedBookmarks}
-          availableTags={availableTags}
-          onSubmit={(tags) => handleTagOperation(tags, tagModal)}
+          availableTags={publicUris.length ? availableTags : libraryTags}
+          onSubmit={(tags) =>
+            run({
+              action: tagModal === "add" ? "add-tags" : "remove-tags",
+              tags,
+            })}
           onClose={() => setTagModal(null)}
         />
       )}

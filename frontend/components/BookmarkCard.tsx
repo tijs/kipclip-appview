@@ -280,7 +280,9 @@ export function BookmarkCard(
             onClick={(e) => e.stopPropagation()}
             className="w-5 h-5 rounded border-gray-300 cursor-pointer"
             style={{ accentColor: "var(--coral)" }}
-            aria-label={`Select ${bookmark.title || bookmark.subject}`}
+            aria-label={`Select ${
+              bookmark.visibility === "private" ? "private bookmark " : ""
+            }${bookmark.title || bookmark.subject}`}
           />
         </div>
       )}
@@ -304,7 +306,9 @@ export function BookmarkCard(
                 onClick={(e) => e.stopPropagation()}
                 className="w-5 h-5 shrink-0 rounded border-gray-300 cursor-pointer"
                 style={{ accentColor: "var(--coral)" }}
-                aria-label={`Select ${bookmark.title || bookmark.subject}`}
+                aria-label={`Select ${
+                  bookmark.visibility === "private" ? "private bookmark " : ""
+                }${bookmark.title || bookmark.subject}`}
               />
             )}
             <div className="flex-1 min-w-0">

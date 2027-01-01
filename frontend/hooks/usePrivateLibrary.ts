@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   PrivateBookmark,
+  PrivateBulkChange,
+  PrivateBulkItem,
+  PrivateBulkResult,
   PrivateFields,
 } from "../../shared/private-bookmarks.ts";
 import type { SessionInfo } from "../../shared/types.ts";
@@ -24,10 +27,18 @@ export function usePrivateLibrary(
   const did = session?.privateBookmarks ? session.did : undefined;
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [filter, setFilter] = useState<Visibility>("all");
+  const bulkActive = useRef(false);
   const generation = useRef(0);
   const current = did && snapshot?.did === did ? snapshot : undefined;
   const request = useCallback(
-    async (action: string, item?: PrivateFields | "private" | "public") => {
+    async (
+      action: string,
+      item?:
+        | PrivateFields
+        | { items: PrivateBulkItem[]; change: PrivateBulkChange }
+        | "private"
+        | "public",
+    ) => {
       if (!did) throw new Error("Private bookmarks are unavailable.");
       const response = await apiPost("/api/private-bookmarks", {
         did,
@@ -77,7 +88,9 @@ export function usePrivateLibrary(
     void refresh();
     if (!did) return;
     const resume = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (!bulkActive.current && document.visibilityState === "visible") {
+        void refresh();
+      }
     };
     document.addEventListener("visibilitychange", resume);
     return () => {
@@ -90,6 +103,9 @@ export function usePrivateLibrary(
     action: "create" | "edit" | "delete",
     item: PrivateFields,
   ) {
+    if (bulkActive.current) {
+      throw new Error("Wait for the bulk update to finish.");
+    }
     if (!current?.connected || current.readOnly) {
       throw new Error("Connect private bookmarks to save privately.");
     }
@@ -113,6 +129,58 @@ export function usePrivateLibrary(
       if (id === generation.current) await refresh();
       throw error;
     }
+  }
+  async function bulk(
+    uris: string[],
+    change: PrivateBulkChange,
+    progress?: (processed: number) => void,
+  ): Promise<string[]> {
+    if (!current?.connected || current.readOnly || bulkActive.current) {
+      throw new Error("Private bookmarks are unavailable for editing.");
+    }
+    const selected = new Set(uris);
+    const rows = current.bookmarks.filter((row) => selected.has(row.uri));
+    const updated = new Map<string, PrivateBulkResult["updated"][number]>();
+    const removed = new Set<string>();
+    const id = ++generation.current;
+    let stale = false;
+    bulkActive.current = true;
+    try {
+      for (let i = 0; i < rows.length; i += 5) {
+        if (id !== generation.current) break;
+        const items = rows.slice(i, i + 5).map((
+          { uri, cid, annotationCid },
+        ) => ({ uri, cid, annotationCid }));
+        const result: PrivateBulkResult = await request("bulk", {
+          items,
+          change,
+        });
+        if (result.stale) stale = true;
+        for (const uri of result.removed) removed.add(uri);
+        for (const row of result.updated) updated.set(row.uri, row);
+        progress?.(i + items.length);
+      }
+      if (stale && id === generation.current) await refresh();
+    } catch {
+      // A transport failure can hide a committed batch. Reconcile before retry.
+      if (id === generation.current) await refresh();
+    } finally {
+      bulkActive.current = false;
+    }
+    if (id === generation.current) {
+      setSnapshot((previous) =>
+        previous?.did === did && previous?.connected
+          ? {
+            ...previous,
+            bookmarks: previous.bookmarks.filter((row) => !removed.has(row.uri))
+              .map((row) =>
+                updated.has(row.uri) ? { ...row, ...updated.get(row.uri) } : row
+              ),
+          }
+          : previous
+      );
+    }
+    return uris.filter((uri) => !removed.has(uri) && !updated.has(uri));
   }
   async function setDefault(value: "private" | "public") {
     if (!did) return;
@@ -148,6 +216,7 @@ export function usePrivateLibrary(
     filter: did ? filter : "all" as const,
     setFilter,
     refresh,
+    bulk,
     mutate,
     connect,
     disconnect,

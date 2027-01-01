@@ -12,3 +12,18 @@ export interface PrivateBookmark extends PrivateFields {
   annotationCid: string | null;
   createdAt: string;
 }
+
+export type PrivateBulkChange =
+  | { action: "delete" }
+  | { action: "add-tags" | "remove-tags"; tags: string[] }
+  | { action: "rename"; from: string; to: string };
+
+export type PrivateBulkItem = Pick<
+  PrivateBookmark,
+  "uri" | "cid" | "annotationCid"
+>;
+export type PrivateBulkResult = {
+  stale?: boolean;
+  removed: string[];
+  updated: Pick<PrivateBookmark, "uri" | "cid" | "tags">[];
+};

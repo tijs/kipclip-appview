@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import type { EnrichedTag } from "../../shared/types.ts";
 import { apiPost } from "../utils/api.ts";
+import { useApp } from "../context/AppContext.tsx";
 import { Button } from "./Button.tsx";
 
 interface AddTagProps {
@@ -10,6 +11,7 @@ interface AddTagProps {
 }
 
 export function AddTag({ onClose, onTagAdded }: AddTagProps) {
+  const { personal } = useApp();
   const [value, setValue] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +54,12 @@ export function AddTag({ onClose, onTagAdded }: AddTagProps) {
           </button>
         </div>
 
+        {personal.enabled && (
+          <p className="mb-4 text-sm text-gray-600">
+            Tags created here are public. To keep a tag private, add it directly
+            to a private bookmark.
+          </p>
+        )}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label

@@ -230,6 +230,7 @@ interface AppContextValue extends AppState {
   // Bookmark actions
   setBookmarks: (bookmarks: EnrichedBookmark[]) => void;
   addBookmark: (bookmark: EnrichedBookmark) => void;
+  applyPublicBulk: (removed: string[], updated: EnrichedBookmark[]) => void;
   updateBookmark: (bookmark: EnrichedBookmark) => void;
   deleteBookmark: (uri: string) => void;
   loadBookmarks: () => Promise<void>;
@@ -268,7 +269,9 @@ interface AppContextValue extends AppState {
   clearReadingListFilters: () => void;
 
   // Search actions
-  setBookmarkSearchQuery: (query: string) => void;
+  setBookmarkSearchQuery: (
+    query: string | ((previous: string) => string),
+  ) => void;
   setReadingListSearchQuery: (query: string) => void;
 
   // Sync state (in-flight indicator for the loading spinner)
@@ -444,6 +447,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setBookmarks((
       prev,
     ) => [bookmark, ...prev.filter((b) => b.uri !== bookmark.uri)]);
+  }
+
+  function applyPublicBulk(removed: string[], updated: EnrichedBookmark[]) {
+    if (session?.did !== sessionRef.current?.did) return;
+    noteMutation();
+    const deleted = new Set(removed);
+    const changes = new Map(updated.map((row) => [row.uri, row]));
+    setBookmarks((prev) =>
+      prev.filter((row) => !deleted.has(row.uri)).map((row) =>
+        changes.get(row.uri) ?? row
+      )
+    );
   }
 
   function updateBookmark(bookmark: EnrichedBookmark) {
@@ -1144,6 +1159,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSession,
     setBookmarks,
     addBookmark,
+    applyPublicBulk,
     updateBookmark,
     deleteBookmark,
     loadBookmarks,

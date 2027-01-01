@@ -24,6 +24,8 @@ export function BulkTagModal({
 }: BulkTagModalProps) {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
 
+  const privateCount =
+    selectedBookmarks.filter((row) => row.visibility === "private").length;
   // For remove mode, only show tags that exist on ALL selected bookmarks
   const intersectionTags = mode === "remove"
     ? getIntersectionTags(selectedBookmarks)
@@ -56,12 +58,22 @@ export function BulkTagModal({
             }`}
         </p>
 
+        {privateCount > 0 && (
+          <p className="text-sm mb-3">
+            {privateCount === selectedBookmarks.length
+              ? "Only private bookmarks will change."
+              : `${
+                selectedBookmarks.length - privateCount
+              } public and ${privateCount} private bookmarks. Tags on public bookmarks are visible to everyone.`}
+          </p>
+        )}
         {mode === "add"
           ? (
             <TagInput
               tags={selectedTags}
               onTagsChange={setSelectedTags}
               availableTags={availableTags}
+              remember={privateCount === 0}
               compact
             />
           )

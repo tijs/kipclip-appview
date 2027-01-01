@@ -11,8 +11,17 @@ import { ANNOTATION_COLLECTION, BOOKMARK_COLLECTION } from "../route-utils.ts";
 import { generateTidForTimestamp } from "../tid.ts";
 import type {
   PrivateBookmark,
+  PrivateBulkChange,
+  PrivateBulkItem,
+  PrivateBulkResult,
   PrivateFields,
 } from "../../shared/private-bookmarks.ts";
+
+import {
+  deduplicateTagsCaseInsensitive,
+  tagIncludes,
+  tagsEqual,
+} from "../../shared/tag-utils.ts";
 
 export const spaceType = "com.kipclip.bookmarks";
 export const spaceKey = "personal";
@@ -283,6 +292,134 @@ export class PersonalLibrary {
       bookmark,
       annotated ? await read(ANNOTATION_COLLECTION) : undefined,
     );
+  }
+
+  // Five pairs fit one atomic Space write. A stale selection must never
+  // overwrite newer tags or remove a newer note.
+  async bulk(
+    items: PrivateBulkItem[],
+    change: PrivateBulkChange,
+  ): Promise<PrivateBulkResult> {
+    const validTag = (tag: string) =>
+      typeof tag === "string" && tag.trim() && tag.length <= 64;
+    if (
+      !Array.isArray(items) || !items.length || items.length > 5 ||
+      new Set(items.map((item) => item?.uri)).size !== items.length ||
+      !change ||
+      (change.action !== "delete" &&
+        !(change.action === "rename"
+          ? validTag(change.from) && validTag(change.to)
+          : ["add-tags", "remove-tags"].includes(change.action) &&
+            Array.isArray(change.tags) &&
+            change.tags.length && change.tags.length <= 100 &&
+            change.tags.every(validTag)))
+    ) {
+      throw new PrivateError(400, "Invalid private selection.");
+    }
+    const refs = items.map((item) => {
+      const key = parseSpaceRecordUri(item?.uri)?.rkey;
+      if (
+        !key || !tid.test(key) ||
+        this.uri(BOOKMARK_COLLECTION, key) !== item.uri || !item.cid
+      ) {
+        throw new PrivateError(400, "Invalid private bookmark.");
+      }
+      return { ...item, rkey: key };
+    });
+    if (!await this.verifySpace(false)) {
+      throw new PrivateError(409, "Private Space is missing.");
+    }
+    const target = { space: this.space, repo: this.owner.did };
+    const read = (rkey: string, collection: string) =>
+      this.timedRead(
+        this.request(
+          "getRecord",
+          { ...target, collection, rkey },
+          undefined,
+          "RecordNotFound",
+        ),
+      );
+    const writes = [];
+    const result: PrivateBulkResult = { removed: [], updated: [] };
+    const changed = [];
+    // Bound independent reads to the five rows in this batch.
+    const records = await Promise.all(refs.map(async (ref) => ({
+      ...ref,
+      record: await read(ref.rkey, BOOKMARK_COLLECTION),
+      annotation: change.action === "delete"
+        ? await read(ref.rkey, ANNOTATION_COLLECTION)
+        : null,
+    })));
+    for (
+      const { uri, cid, annotationCid, rkey, record, annotation } of records
+    ) {
+      if (!record || record.uri !== uri || record.cid !== cid) {
+        result.stale = true;
+        continue;
+      }
+      if (change.action === "delete") {
+        if (
+          (annotation?.cid ?? null) !== annotationCid ||
+          (annotation &&
+            (annotation.uri !== this.uri(ANNOTATION_COLLECTION, rkey) ||
+              annotation.value.subject !== uri))
+        ) {
+          result.stale = true;
+          continue;
+        }
+        for (
+          const collection of annotation
+            ? [BOOKMARK_COLLECTION, ANNOTATION_COLLECTION]
+            : [BOOKMARK_COLLECTION]
+        ) {
+          writes.push({
+            $type: "com.atproto.space.applyWrites#delete",
+            collection,
+            rkey,
+          });
+        }
+        result.removed.push(uri);
+        continue;
+      }
+      const current: string[] = record.value.tags ?? [];
+      const tags = deduplicateTagsCaseInsensitive(
+        change.action === "rename"
+          ? current.map((t) => tagsEqual(t, change.from) ? change.to : t)
+          : change.action === "add-tags"
+          ? [...current, ...change.tags]
+          : current.filter((t) => !tagIncludes(change.tags, t)),
+      );
+      if (tags.length > 100) continue;
+      if (JSON.stringify(tags) === JSON.stringify(current)) {
+        result.updated.push({ uri, cid, tags });
+        continue;
+      }
+      writes.push({
+        $type: "com.atproto.space.applyWrites#update",
+        collection: BOOKMARK_COLLECTION,
+        rkey,
+        value: { ...record.value, tags },
+      });
+      changed.push({ uri, rkey, tags, subject: record.value.subject });
+    }
+    if (writes.length) {
+      await this.request("applyWrites", {}, { ...target, writes });
+    }
+    const savedRows = await Promise.all(
+      changed.map((row) => read(row.rkey, BOOKMARK_COLLECTION)),
+    );
+    changed.forEach(({ uri, tags, subject }, index) => {
+      const saved = savedRows[index];
+      if (
+        !saved?.cid || saved.uri !== uri || saved.value.subject !== subject ||
+        JSON.stringify(saved.value.tags ?? []) !== JSON.stringify(tags)
+      ) {
+        result.stale = true;
+        return;
+      }
+      result.updated.push({ uri, cid: saved.cid, tags });
+    });
+    return result;
   }
 
   // At most five pairs per atomic Space write. Dates and record keys were

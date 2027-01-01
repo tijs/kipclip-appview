@@ -445,3 +445,59 @@ Deno.test("POST /api/tags/merge-duplicates - no duplicates returns zero", async 
   assertEquals(body.tagsDeleted, 0);
   assertEquals(body.bookmarksUpdated, 0);
 });
+
+Deno.test("failed public tag removal retains the tag and retries only outstanding records", async () => {
+  const tag = tagRecord("tag1", "Swift");
+  const rows = [
+    bookmarkRecord("first", ["swift"]),
+    bookmarkRecord("second", ["Swift", "other"]),
+  ];
+  const writes: string[] = [];
+  let fail = true;
+  setTestSessionProvider(() =>
+    Promise.resolve(createSession((_method, url, options) => {
+      if (url.includes("getRecord")) return Response.json(tag);
+      if (url.includes("listRecords")) return Response.json({ records: rows });
+      const body = JSON.parse(options.body);
+      writes.push(body.rkey);
+      if (url.includes("deleteRecord")) return Response.json({});
+      if (fail && body.rkey === "second") {
+        return Response.json({}, { status: 503 });
+      }
+      const row = rows.find((row) => row.uri.endsWith("/" + body.rkey))!;
+      row.value = body.record;
+      return Response.json({ uri: row.uri, cid: "next" });
+    }))
+  );
+  const remove = () => handler(tagRequest("DELETE", "/api/tags/tag1"));
+  const first = await remove();
+  assertEquals(first.status, 409);
+  assertEquals((await first.json()).failedUris, [rows[1].uri]);
+  assertEquals(writes, ["first", "second"]);
+  fail = false;
+  assertEquals((await remove()).status, 200);
+  assertEquals(writes, ["first", "second", "second", "tag1"]);
+});
+
+Deno.test("public tag mutations reject stale or foreign selections before editing bookmarks", async () => {
+  const tag = tagRecord("x", "label");
+  const calls: string[] = [];
+  setTestSessionProvider(() =>
+    Promise.resolve(createSession((_method, url) => {
+      calls.push(url.split("?")[0].split(".").pop()!);
+      return Response.json(tag);
+    }))
+  );
+  for (const method of ["DELETE", "PUT"]) {
+    for (const foreign of [true, false]) {
+      const req = tagRequest(method, "/api/tags/x", { value: "renamed" });
+      req.headers.set(
+        "X-Kipclip-Tag",
+        foreign ? tag.uri.replace(TEST_DID, "did:plc:other") : tag.uri,
+      );
+      req.headers.set("X-Kipclip-Cid", "stale");
+      assertEquals((await handler(req)).status, 409);
+    }
+  }
+  assertEquals(calls, ["getRecord", "getRecord"]);
+});

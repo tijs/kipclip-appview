@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AddTag } from "./AddTag.tsx";
 import { EditTag } from "./EditTag.tsx";
@@ -26,6 +26,10 @@ export function TagSidebar() {
   // Data is pre-loaded by App.tsx via loadInitialData(), so no initial loading state
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingTag, setEditingTag] = useState<any>(null);
+  useEffect(() => {
+    setEditingTag(null);
+    setShowAddModal(false);
+  }, [session?.did]);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   // null collapses the field, while an empty string shows all tags.
@@ -195,35 +199,36 @@ export function TagSidebar() {
           )}
           <span className="md:truncate">{tag.value}</span>
         </div>
-        {!tag.uri.startsWith("private-tag:") && (
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setEditingTag(tag);
-              }}
-              className={`opacity-0 group-hover:opacity-100 transition p-1 rounded flex-shrink-0 ${
-                isSelected ? "hover:bg-gray-200/30" : "hover:bg-gray-200"
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingTag(tag);
+            }}
+            className={`md:opacity-0 group-hover:opacity-100 focus:opacity-100 transition p-1 rounded flex-shrink-0 ${
+              isSelected ? "hover:bg-gray-200/30" : "hover:bg-gray-200"
+            }`}
+            aria-label={`Edit tag ${tag.value}`}
+            title="Edit tag"
+          >
+            <svg
+              className={`w-4 h-4 ${
+                isSelected ? "text-white" : "text-gray-600"
               }`}
-              title="Edit tag"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
             >
-              <svg
-                className={`w-4 h-4 ${
-                  isSelected ? "text-white" : "text-gray-600"
-                }`}
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-                />
-              </svg>
-            </button>
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+              />
+            </svg>
+          </button>
+          {!tag.uri.startsWith("private-tag:") && (
             <button
               type="button"
               draggable="true"
@@ -269,8 +274,8 @@ export function TagSidebar() {
                 />
               </svg>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </li>
     );
   }

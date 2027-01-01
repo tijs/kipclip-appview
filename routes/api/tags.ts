@@ -42,6 +42,65 @@ import {
   setCachedTags,
 } from "../../lib/tag-cache.ts";
 
+// Leave the tag record in place until every affected public bookmark has
+// committed. A retry then finds only remaining matches, including case edits.
+async function changePublicTags(
+  owner: NonNullable<
+    Awaited<ReturnType<typeof getSessionFromRequest>>["session"]
+  >,
+  oldValue: string,
+  newValue?: string,
+) {
+  const records = (await fetchOwnerBookmarkRecords(owner)).filter((record) =>
+    (record.value.tags ?? []).some((tag: string) =>
+      tagsEqual(tag, oldValue) && tag !== newValue
+    )
+  );
+  const failed: string[] = [];
+  for (let i = 0; i < records.length; i += 5) {
+    const batch = records.slice(i, i + 5);
+    const results = await Promise.allSettled(batch.map(async (record) => {
+      const tags = newValue
+        ? record.value.tags.map((t: string) =>
+          tagsEqual(t, oldValue) ? newValue : t
+        )
+        : record.value.tags.filter((t: string) => !tagsEqual(t, oldValue));
+      const value = { ...record.value, tags };
+      const response = await owner.makeRequest(
+        "POST",
+        `${owner.pdsUrl}/xrpc/com.atproto.repo.putRecord`,
+        {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            repo: owner.did,
+            collection: BOOKMARK_COLLECTION,
+            rkey: record.uri.split("/").pop(),
+            swapRecord: record.cid,
+            record: value,
+          }),
+        },
+      );
+      if (!response.ok) throw Error("Bookmark update failed");
+      const written = await response.json();
+      await upsertBookmarkRecord(owner.did, {
+        uri: record.uri,
+        cid: written.cid,
+        value,
+      }).catch((error) =>
+        captureMessage("bookmark mirror-write failed", "warning", {
+          op: "tag update",
+          did: owner.did,
+          error: String(error),
+        })
+      );
+    }));
+    results.forEach((result, index) => {
+      if (result.status === "rejected") failed.push(batch[index].uri);
+    });
+  }
+  return failed;
+}
+
 export function registerTagRoutes(app: App<any>): App<any> {
   // List tags. Reads from mirror when MIRROR_MODE=read and the DID is tracked
   // with a populated mirror; otherwise falls through to the PDS.
@@ -261,6 +320,16 @@ export function registerTagRoutes(app: App<any>): App<any> {
       }
 
       const rkey = ctx.params.rkey;
+      const expected = ctx.req.headers.get("X-Kipclip-Tag");
+      if (
+        expected &&
+        expected !== `at://${oauthSession.did}/${TAG_COLLECTION}/${rkey}`
+      ) {
+        return Response.json({ error: "Account changed. Reload your tags." }, {
+          status: 409,
+        });
+      }
+
       const body: UpdateTagRequest = await ctx.req.json();
 
       if (!body.value || typeof body.value !== "string") {
@@ -287,6 +356,14 @@ export function registerTagRoutes(app: App<any>): App<any> {
       const currentRecord = await fetchOwnerTagRecord(oauthSession, rkey);
       if (!currentRecord) {
         throw new Error(`Failed to get record: tag ${rkey} not found`);
+      }
+      if (
+        expected && ctx.req.headers.get("X-Kipclip-Cid") !== currentRecord.cid
+      ) {
+        return Response.json(
+          { error: "Tag changed. Refresh before editing." },
+          { status: 409 },
+        );
       }
       const oldValue = currentRecord.value.value;
 
@@ -317,55 +394,21 @@ export function registerTagRoutes(app: App<any>): App<any> {
         );
       }
 
-      // Update bookmarks with the old tag value (case-insensitive match)
-      const bookmarkRecords = await fetchOwnerBookmarkRecords(oauthSession);
-
-      await Promise.all(
-        bookmarkRecords
-          .filter((record: any) =>
-            tagIncludes(record.value.tags || [], oldValue)
-          )
-          .map(async (record: any) => {
-            const bookmarkRkey = record.uri.split("/").pop();
-            const updatedTags = record.value.tags.map((t: string) =>
-              tagsEqual(t, oldValue) ? newValue : t
-            );
-
-            const res = await oauthSession.makeRequest(
-              "POST",
-              `${oauthSession.pdsUrl}/xrpc/com.atproto.repo.putRecord`,
-              {
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  repo: oauthSession.did,
-                  collection: BOOKMARK_COLLECTION,
-                  rkey: bookmarkRkey,
-                  record: { ...record.value, tags: updatedTags },
-                }),
-              },
-            );
-
-            if (!res.ok) {
-              console.error(
-                `Failed to update bookmark ${bookmarkRkey}:`,
-                await res.text(),
-              );
-            } else {
-              const written = await res.json();
-              await upsertBookmarkRecord(oauthSession.did, {
-                uri: record.uri,
-                cid: written.cid,
-                value: { ...record.value, tags: updatedTags },
-              }).catch((error) =>
-                captureMessage("bookmark mirror-write failed", "warning", {
-                  op: "tag update",
-                  did: oauthSession.did,
-                  error: String(error),
-                })
-              );
-            }
-          }),
+      const failedUris = await changePublicTags(
+        oauthSession,
+        oldValue,
+        newValue,
       );
+      if (failedUris.length) {
+        return setSessionCookie(
+          Response.json({
+            error:
+              `${failedUris.length} public bookmarks could not be updated. Retry to finish.`,
+            failedUris,
+          }, { status: 409 }),
+          setCookieHeader,
+        );
+      }
 
       // Update the tag record
       const record = {
@@ -479,63 +522,40 @@ export function registerTagRoutes(app: App<any>): App<any> {
       }
 
       const rkey = ctx.params.rkey;
+      const expected = ctx.req.headers.get("X-Kipclip-Tag");
+      if (
+        expected &&
+        expected !== `at://${oauthSession.did}/${TAG_COLLECTION}/${rkey}`
+      ) {
+        return Response.json({ error: "Account changed. Reload your tags." }, {
+          status: 409,
+        });
+      }
 
       // Get the tag (mirror-aware, PDS fallback on miss/error)
       const tagData = await fetchOwnerTagRecord(oauthSession, rkey);
       if (!tagData) {
         throw new Error(`Failed to get tag: tag ${rkey} not found`);
       }
+      if (expected && ctx.req.headers.get("X-Kipclip-Cid") !== tagData.cid) {
+        return Response.json(
+          { error: "Tag changed. Refresh before editing." },
+          { status: 409 },
+        );
+      }
       const tagValue = tagData.value.value;
 
-      // Remove tag from all bookmarks
-      const bookmarkRecords = await fetchOwnerBookmarkRecords(oauthSession);
-
-      await Promise.all(
-        bookmarkRecords
-          .filter((record: any) =>
-            tagIncludes(record.value.tags || [], tagValue)
-          )
-          .map(async (record: any) => {
-            const bookmarkRkey = record.uri.split("/").pop();
-            const updatedTags = record.value.tags.filter((t: string) =>
-              !tagsEqual(t, tagValue)
-            );
-
-            const res = await oauthSession.makeRequest(
-              "POST",
-              `${oauthSession.pdsUrl}/xrpc/com.atproto.repo.putRecord`,
-              {
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  repo: oauthSession.did,
-                  collection: BOOKMARK_COLLECTION,
-                  rkey: bookmarkRkey,
-                  record: { ...record.value, tags: updatedTags },
-                }),
-              },
-            );
-
-            if (!res.ok) {
-              console.error(
-                `Failed to update bookmark ${bookmarkRkey}:`,
-                await res.text(),
-              );
-            } else {
-              const written = await res.json();
-              await upsertBookmarkRecord(oauthSession.did, {
-                uri: record.uri,
-                cid: written.cid,
-                value: { ...record.value, tags: updatedTags },
-              }).catch((error) =>
-                captureMessage("bookmark mirror-write failed", "warning", {
-                  op: "tag update",
-                  did: oauthSession.did,
-                  error: String(error),
-                })
-              );
-            }
-          }),
-      );
+      const failedUris = await changePublicTags(oauthSession, tagValue);
+      if (failedUris.length) {
+        return setSessionCookie(
+          Response.json({
+            error:
+              `${failedUris.length} public bookmarks could not be updated. Retry to finish.`,
+            failedUris,
+          }, { status: 409 }),
+          setCookieHeader,
+        );
+      }
 
       // Delete the tag record
       const deleteResponse = await oauthSession.makeRequest(
@@ -547,6 +567,7 @@ export function registerTagRoutes(app: App<any>): App<any> {
             repo: oauthSession.did,
             collection: TAG_COLLECTION,
             rkey,
+            swapRecord: tagData.cid,
           }),
         },
       );

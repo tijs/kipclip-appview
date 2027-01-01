@@ -56,6 +56,19 @@ export function registerBulkRoutes(app: App<any>): App<any> {
         );
       }
 
+      const prefix = `at://${oauthSession.did}/${BOOKMARK_COLLECTION}/`;
+      if (
+        body.uris.some((uri) =>
+          typeof uri !== "string" || !uri.startsWith(prefix) ||
+          !/^[a-zA-Z0-9._~:-]{1,512}$/.test(uri.slice(prefix.length)) ||
+          [".", ".."].includes(uri.slice(prefix.length))
+        )
+      ) {
+        return Response.json({
+          error: "Select public bookmarks from your own account.",
+        }, { status: 400 });
+      }
+
       let result: BulkOperationResponse;
 
       switch (body.action) {
@@ -163,10 +176,10 @@ async function bulkDelete(
   }
 
   // Fire-and-forget: delete annotation sidecars
-  const annotationOps = rkeys.map((rkey) => ({
+  const annotationOps = deletedUris.map((uri) => ({
     $type: "com.atproto.repo.applyWrites#delete",
     collection: ANNOTATION_COLLECTION,
-    rkey,
+    rkey: extractRkey(uri),
   }));
 
   for (let i = 0; i < annotationOps.length; i += MAX_WRITES) {

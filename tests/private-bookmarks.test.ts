@@ -148,6 +148,7 @@ Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-
       Promise.resolve({ session: { did, handle: "demo.test" } as any })
     );
     assertEquals((await call("list")).status, 404);
+    assertEquals((await call("bulk", {})).status, 404);
     assertEquals((await call("setDefault", "private")).status, 404);
     Deno.env.set("PRIVATE_BOOKMARK_DIDS", did);
     assertEquals((await call("list", null, "did:plc:other")).status, 404);
@@ -301,6 +302,12 @@ Deno.test("Test Lab routes isolate consent, owner reads, atomic writes and read-
     );
     Deno.env.set("PRIVATE_BOOKMARK_READ_ONLY", "1");
     assertEquals((await call("delete", updated)).status, 403);
+    const bulk = {
+      items: [updated],
+      change: { action: "add-tags", tags: ["new"] },
+    };
+    assertEquals((await call("bulk", bulk)).status, 403);
+    assertEquals((await call("bulk", bulk, "did:plc:other")).status, 404);
     assertEquals((await list()).length, 1);
     Deno.env.delete("PRIVATE_BOOKMARK_READ_ONLY");
     assertEquals(
@@ -767,5 +774,68 @@ Deno.test("private reads reject broken pagination after receiving valid records"
       PrivateError,
       "Incomplete",
     );
+  }
+});
+
+Deno.test("private bulk updates preserve sidecars, skip stale records and delete pairs atomically", async () => {
+  const owner = fixture(100);
+  const lib = new PersonalLibrary(owner);
+  const host = getHost();
+  const original = host.pageHead;
+  try {
+    host.pageHead = () => Promise.resolve("");
+    for (let i = 0; i < 2; i++) {
+      if (i) await new Promise((resolve) => setTimeout(resolve, 2));
+      await lib.mutate("create", { ...fields, subject: fields.subject + i });
+    }
+    const items = await lib.list();
+    const bad = { ...items[1], cid: "stale" };
+    const start = owner.calls.length;
+    await assertRejects(
+      () =>
+        lib.bulk([items[0], {
+          ...items[1],
+          uri: items[1].uri.replace(did, "did:plc:other"),
+        }], { action: "delete" }),
+      PrivateError,
+    );
+    assertEquals(owner.calls.length, start);
+    const result = await lib.bulk([items[0], bad], {
+      action: "add-tags",
+      tags: ["ART", "New", "new"],
+    });
+    assertEquals(result.stale, true);
+    assertEquals(result.updated.map((row) => row.tags), [["旅", "art", "New"]]);
+    const rows = await lib.list();
+    assertEquals(
+      rows.map((row) => row.annotationCid),
+      items.map((row) => row.annotationCid),
+    );
+    assertEquals(rows.map((row) => row.note), [fields.note, fields.note]);
+    const renamed = await lib.bulk(rows, {
+      action: "rename",
+      from: "Art",
+      to: "ART",
+    });
+    assertEquals(renamed.updated.map((row) => row.tags), [
+      ["旅", "ART", "New"],
+      ["旅", "ART"],
+    ]);
+    const removed = await lib.bulk(await lib.list(), {
+      action: "remove-tags",
+      tags: ["art"],
+    });
+    assertEquals(removed.updated.map((row) => row.tags), [["旅", "New"], [
+      "旅",
+    ]]);
+    const [a, b] = await lib.list();
+    const deleted = await lib.bulk([a, { ...b, annotationCid: "old" }], {
+      action: "delete",
+    });
+    assertEquals(deleted.removed, [a.uri]);
+    assertEquals(owner.rows.size, 2);
+    assertEquals(await lib.list(), [b]);
+  } finally {
+    host.pageHead = original;
   }
 });

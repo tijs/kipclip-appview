@@ -4,6 +4,20 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.41.0] - 2027-01-01
+
+### Added
+
+- Pilot accounts can select public and private bookmarks together to add or
+  remove tags or delete bookmarks. Failed items stay selected for retry.
+- Pilot accounts can rename and delete private tags. Editing a tag used in both
+  libraries updates matching bookmarks even when a filter hides them.
+
+### Fixed
+
+- Failed bulk deletes keep the affected bookmarks’ notes. Tag changes now report
+  incomplete updates and preserve the tag record for retry.
+
 ## [0.40.2] - 2027-01-01
 
 ### Fixed

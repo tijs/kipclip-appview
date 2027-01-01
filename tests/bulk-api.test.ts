@@ -197,6 +197,7 @@ Deno.test("POST /api/bookmarks/bulk - delete handles partial failure", async () 
   // deletedUris should contain exactly the first 10 URIs (first batch succeeded)
   assertEquals(body.deletedUris!.length, 10);
   assertEquals(body.deletedUris, uris.slice(0, 10));
+  assertEquals(callCount, 3); // Only successful deletes get annotation cleanup.
 });
 
 // ---------- Add Tags Tests ----------
@@ -338,4 +339,28 @@ Deno.test("POST /api/bookmarks/bulk - remove-tags succeeds", async () => {
   assertEquals(body.succeeded, 1);
   assertEquals(body.bookmarks!.length, 1);
   assertEquals(body.bookmarks![0].tags, ["keep"]);
+});
+
+Deno.test("bulk rejects a Space, foreign DID or tag URI before any public writes", async () => {
+  let calls = 0;
+  setTestSessionProvider(() =>
+    Promise.resolve(createBulkSession(() => {
+      calls++;
+      return Response.json({});
+    }))
+  );
+  const publicUri = `at://${TEST_DID}/${BOOKMARK_COLLECTION}/same`;
+  for (
+    const uri of [
+      `at:space/${TEST_DID}/com.kipclip.bookmarks/personal/${TEST_DID}/${BOOKMARK_COLLECTION}/same`,
+      publicUri.replace(TEST_DID, "did:plc:other"),
+      publicUri.replace(BOOKMARK_COLLECTION, TAG_COLLECTION),
+    ]
+  ) {
+    const response = await handler(
+      bulkRequest({ action: "delete", uris: [publicUri, uri] }),
+    );
+    assertEquals(response.status, 400);
+  }
+  assertEquals(calls, 0);
 });
