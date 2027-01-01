@@ -4,6 +4,13 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.40.1] - 2027-01-01
+
+### Changed
+
+- Updated app and runtime dependencies and adopted TAP’s upstream fix for retry
+  timing when a data server is unavailable.
+
 ## [0.40.0] - 2027-01-01
 
 ### Added
