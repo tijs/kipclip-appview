@@ -1197,7 +1197,7 @@ Deno.test("pilot merges 32 public and 13 private matches, isolates settings and 
     assertEquals(view.api.tags, []);
     const settings = JSON.stringify(view.root.toJSON());
     assertEquals(settings.includes("Secret title"), false);
-    assertEquals(settings.includes("Export private JSON"), true);
+    assertEquals(settings.includes("Export private JSON"), false);
     await act(() => view.api.personal.setFilter("private"));
     assertEquals(view.api.filteredBookmarks.length, 13);
     await act(() => view.api.personal.setFilter("public"));
@@ -1919,6 +1919,129 @@ Deno.test("mixed tag addition never suggests or posts private data to public end
     }]);
     assertEquals(view.api.bookmarks[0].tags, ["Shared"]);
     assertEquals(view.api.personal.bookmarks[0].tags, ["Secret", "Shared"]);
+  } finally {
+    await view.close();
+  }
+});
+
+Deno.test("export starts public, includes private only by choice and discards late account downloads", async () => {
+  const { ExportBookmarks } = await import(
+    "../../frontend/components/ExportBookmarks.tsx"
+  );
+  const pending = deferred<Response>();
+  const requests: unknown[] = [];
+  const view = await mount((path, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (path === "/api/private-bookmarks") {
+      return Promise.resolve(
+        Response.json({
+          connected: true,
+          readOnly: true,
+          bookmarks: [privateRow],
+        }),
+      );
+    }
+    requests.push(body);
+    if (requests.length === 1) {
+      return Promise.resolve(
+        Response.json({ error: "Incomplete library" }, { status: 502 }),
+      );
+    }
+    return pending.promise;
+  }, React.createElement(ExportBookmarks, { onManage: () => {} }));
+  const root = view.root.root;
+  const choices = () => root.findAllByProps({ name: "export-scope" });
+  const download = () => root.findByType("button").props.onClick();
+  let creations = 0;
+  Object.assign(view.doc, {
+    createElement() {
+      creations++;
+      throw Error("Unexpected download");
+    },
+  });
+  try {
+    await act(() =>
+      view.api.setSession({ did: pilot.did, handle: pilot.handle })
+    );
+    assertEquals(choices().length, 0);
+    await act(() => view.api.setSession(pilot));
+    assertEquals(choices().map((n: any) => n.props.checked), [
+      true,
+      false,
+      false,
+    ]);
+    assertEquals(root.findByType("select").props.value, "html");
+    await act(() => choices()[2].props.onChange());
+    assertEquals(root.findByType("select").props.value, "json");
+    await act(() => download());
+    assertEquals(root.findByProps({ role: "alert" }).children, [
+      "Incomplete library",
+    ]);
+    await act(() => choices()[1].props.onChange());
+    await act(() =>
+      root.findByType("select").props.onChange({ target: { value: "html" } })
+    );
+    assertEquals(
+      JSON.stringify(view.root.toJSON()).includes(
+        "can make private links public",
+      ),
+      true,
+    );
+    let outstanding!: Promise<void>;
+    await act(() => {
+      outstanding = download();
+    });
+    await act(() =>
+      view.api.setSession({ did: "did:plc:other", handle: "other" })
+    );
+    pending.resolve(
+      new Response("secret", {
+        headers: {
+          "content-disposition":
+            'attachment; filename="kipclip-private-bookmarks.html"',
+        },
+      }),
+    );
+    await act(() => outstanding);
+    assertEquals(creations, 0);
+    assertEquals(requests, [{ did: pilot.did, scope: "all", format: "json" }, {
+      did: pilot.did,
+      scope: "private",
+      format: "html",
+    }]);
+  } finally {
+    await view.close();
+  }
+});
+
+Deno.test("disconnected private export cannot silently download public bookmarks", async () => {
+  const { ExportBookmarks } = await import(
+    "../../frontend/components/ExportBookmarks.tsx"
+  );
+  const calls: string[] = [];
+  let managed = false;
+  const view = await mount(
+    (path) => {
+      calls.push(path);
+      return Promise.resolve(
+        Response.json({ connected: false, readOnly: false }),
+      );
+    },
+    React.createElement(ExportBookmarks, {
+      onManage: () => {
+        managed = true;
+      },
+    }),
+  );
+  try {
+    await act(() => view.api.setSession(pilot));
+    const root = view.root.root;
+    await act(() => root.findByProps({ value: "private" }).props.onChange());
+    const buttons = root.findAllByType("button");
+    assertEquals(buttons[1].props.disabled, true);
+    await act(() => buttons[0].props.onClick());
+    assertEquals(managed, true);
+    assertEquals(calls, ["/api/private-bookmarks"]);
   } finally {
     await view.close();
   }

@@ -565,7 +565,10 @@ export function Settings() {
 
       {activeTab === "import" && (
         <>
-          <ExportBookmarks />
+          <ExportBookmarks
+            key={`${session?.did}-${!!session?.privateBookmarks}`}
+            onManage={() => setActiveTab("lab")}
+          />
           <ImportBookmarks />
         </>
       )}
@@ -584,6 +587,7 @@ export function Settings() {
             <PrivateBookmarks
               key={session.did}
               empty={!labEnabled && !hasData}
+              onExport={() => setActiveTab("import")}
             />
           )}
           {labEnabled && <ComailSettings />}

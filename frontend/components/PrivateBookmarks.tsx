@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useApp } from "../context/AppContext.tsx";
 
-export function PrivateBookmarks({ empty }: { empty: boolean; key?: string }) {
+export function PrivateBookmarks(
+  { empty, onExport }: { empty: boolean; key?: string; onExport?: () => void },
+) {
   const { personal } = useApp();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -24,17 +26,6 @@ export function PrivateBookmarks({ empty }: { empty: boolean; key?: string }) {
     } finally {
       setBusy(false);
     }
-  }
-  function download() {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(
-      new Blob([JSON.stringify(personal.bookmarks, null, 2)], {
-        type: "application/json",
-      }),
-    );
-    link.download = "private-bookmarks.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
   const button =
     "rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium disabled:opacity-50";
@@ -90,6 +81,14 @@ export function PrivateBookmarks({ empty }: { empty: boolean; key?: string }) {
           </p>
         )}
       </fieldset>
+      {personal.connected && (
+        <p className="text-sm text-gray-600">
+          Download private bookmarks from{" "}
+          <button type="button" className="underline" onClick={onExport}>
+            Import &amp; Export
+          </button>.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {!personal.connected && !personal.readOnly && (
           <button
@@ -99,11 +98,6 @@ export function PrivateBookmarks({ empty }: { empty: boolean; key?: string }) {
             onClick={() => void run(personal.connect)}
           >
             Connect private bookmarks
-          </button>
-        )}
-        {personal.bookmarks.length > 0 && (
-          <button type="button" className={button} onClick={download}>
-            Export private JSON
           </button>
         )}
         {personal.error && (

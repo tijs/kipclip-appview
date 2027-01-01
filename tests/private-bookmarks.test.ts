@@ -732,6 +732,14 @@ Deno.test("private import binds destination, encrypts chunks, resumes after a lo
     assertEquals(entry.description, "Private description");
     assertEquals(entry.tags, ["art", "Secret"]);
     assertEquals((await (await prepare()).json()).result.skipped, 5002);
+    const exported = await registerBookmarkRoutes(new App()).handler()(
+      new Request(origin + "/api/bookmarks/export", {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ did, scope: "private", format: "json" }),
+      }),
+    );
+    assertEquals((await exported.json()).length, 5001);
     assertEquals(publicCalls, 0);
   } finally {
     client.restore = original;
@@ -837,5 +845,145 @@ Deno.test("private bulk updates preserve sidecars, skip stale records and delete
     assertEquals(await lib.list(), [b]);
   } finally {
     host.pageHead = original;
+  }
+});
+
+Deno.test("pilot exports keep equal keys and URLs separate, require ownership and fail closed", async () => {
+  initOAuth(new URL("https://kipclip.test"));
+  const origin = getBaseUrl();
+  const handler = registerBookmarkRoutes(new App()).handler();
+  const owner = fixture();
+  const client = privateClient();
+  const restore = client.restore;
+  const env = ["PRIVATE_BOOKMARK_DIDS", "PRIVATE_BOOKMARK_READ_ONLY"].map((k) =>
+    [k, Deno.env.get(k)] as const
+  );
+  const collection = "community.lexicon.bookmarks.bookmark";
+  const key = "3222222222222";
+  const createdAt = "2027-01-01T00:00:00.000Z";
+  const uri = `at://${did}/${collection}/${key}`;
+  owner.setPolicy("com.atproto.personalspace.policy");
+  owner.rows.set("link", {
+    collection,
+    rkey: key,
+    cid: "private",
+    value: { subject: fields.subject, createdAt, tags: ["Hidden"] },
+  });
+  owner.rows.set("note", {
+    collection: "com.kipclip.annotation",
+    rkey: key,
+    cid: "note",
+    value: {
+      subject: `${space}/${did}/${collection}/${key}`,
+      title: "Private <script>",
+      note: "Only me",
+      description: "Hidden description",
+    },
+  });
+  let publicCalls = 0, fail = false;
+  const session = {
+    did,
+    pdsUrl: "https://pds.invalid",
+    makeRequest(_method: string, address: string) {
+      publicCalls++;
+      const link =
+        new URL(address).searchParams.get("collection") === collection;
+      if (fail && !link) {
+        return Promise.resolve(
+          new Response(null, { status: 503 }),
+        );
+      }
+      return Promise.resolve(Response.json({
+        records: link
+          ? [{
+            uri,
+            cid: "public",
+            value: { subject: fields.subject, createdAt, tags: ["Shared"] },
+          }]
+          : [{
+            uri: `at://${did}/com.kipclip.annotation/${key}`,
+            value: { subject: uri, title: "Shared title", note: "Public note" },
+          }],
+      }));
+    },
+  };
+  const download = (
+    scope = "all",
+    format = "json",
+    account = did,
+    from = origin,
+  ) =>
+    handler(
+      new Request(origin + "/api/bookmarks/export", {
+        method: "POST",
+        headers: { origin: from, "content-type": "application/json" },
+        body: JSON.stringify({ did: account, scope, format }),
+      }),
+    );
+  try {
+    client.restore = () => Promise.resolve(owner as any);
+    setTestSessionProvider(() => Promise.resolve({ session: null }));
+    assertEquals((await download()).status, 401);
+    setTestSessionProvider(() => Promise.resolve({ session: session as any }));
+    Deno.env.delete("PRIVATE_BOOKMARK_DIDS");
+    assertEquals((await download()).status, 403);
+    Deno.env.set("PRIVATE_BOOKMARK_DIDS", did);
+    Deno.env.set("PRIVATE_BOOKMARK_READ_ONLY", "1");
+    assertEquals((await download("all", "json", "did:plc:other")).status, 403);
+    assertEquals(
+      (await download("all", "json", did, "https://other.invalid")).status,
+      403,
+    );
+    assertEquals((await download("typo")).status, 400);
+    assertEquals((await download("all", "csv")).status, 400);
+    assertEquals(publicCalls, 0);
+    const pub = await (await download("public")).json();
+    assertEquals(pub.map((r: any) => r.note), ["Public note"]);
+    assertEquals(owner.calls, []);
+    const before = publicCalls;
+    const priv = await (await download("private")).json();
+    assertEquals(publicCalls, before);
+    assertEquals(
+      priv.map((r: any) => [r.visibility, r.note, r.description, r.tags]),
+      [["private", "Only me", "Hidden description", ["Hidden"]]],
+    );
+    const combined = await download();
+    assertEquals(combined.headers.get("cache-control"), "private, no-store");
+    assertEquals(
+      combined.headers.get("content-disposition"),
+      'attachment; filename="kipclip-all-bookmarks.json"',
+    );
+    assertEquals(await combined.json(), [...pub, ...priv]);
+    const html = await (await download("all", "html")).text();
+    assert(
+      html.includes("<H3>Private</H3>") && html.includes("<H3>Public</H3>"),
+    );
+    assert(!html.includes("<script>") && !html.includes("Only me"));
+    assertEquals(html.split('HREF="').length, 3);
+    const legacy = await handler(new Request(origin + "/api/bookmarks/export"));
+    assert(!(await legacy.text()).includes("Hidden"));
+    fail = true;
+    const broken = await download();
+    assertEquals(broken.status, 502);
+    assertEquals(broken.headers.has("content-disposition"), false);
+    fail = false;
+    const send = owner.makeRequest;
+    owner.makeRequest = (...args) =>
+      args[1].includes("cursor=")
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : send(...args);
+    const partial = await download();
+    assertEquals(partial.status, 502);
+    assertEquals(partial.headers.has("content-disposition"), false);
+    assert(!(await partial.text()).includes("Shared title"));
+    client.restore = () => Promise.resolve(null as any);
+    assertEquals((await download()).status, 403);
+    assertEquals((await download("public")).status, 200);
+  } finally {
+    client.restore = restore;
+    setTestSessionProvider(null);
+    for (const [k, v] of env) {
+      v === undefined ? Deno.env.delete(k) : Deno.env.set(k, v);
+    }
   }
 });

@@ -4,6 +4,15 @@ All notable changes to kipclip are documented in this file.
 
 ## [Unreleased]
 
+## [0.42.0] - 2027-01-01
+
+### Added
+
+- Pilot accounts can download public bookmarks, private bookmarks or both from
+  Settings → Import & Export. JSON preserves notes and visibility. Browser HTML
+  puts public and private bookmarks in separate folders, but importing it does
+  not preserve privacy settings.
+
 ## [0.41.0] - 2027-01-01
 
 ### Added

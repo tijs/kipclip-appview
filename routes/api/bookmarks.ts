@@ -5,6 +5,10 @@
  */
 
 import { allowPublicSave } from "../../lib/private-bookmarks/defaults.ts";
+import { getBaseUrl } from "../../lib/oauth-config.ts";
+import { privateAccess } from "../../lib/private-bookmarks/auth.ts";
+import { PrivateError } from "../../lib/private-bookmarks/store.ts";
+import { readPrivateBookmarks } from "./private-bookmarks.ts";
 import { exportBookmarksHtml } from "../../lib/bookmark-export.ts";
 import type { SessionInterface } from "@tijs/atproto-oauth";
 import type { App } from "../../lib/http-app.ts";
@@ -162,6 +166,72 @@ export function registerBookmarkRoutes(app: App<any>): App<any> {
       return Response.json({
         error: "Could not read your complete bookmark collection. Try again.",
       }, { status: 502 });
+    }
+  });
+
+  // The legacy GET is always public HTML. Require an explicit, same-origin
+  // choice tied to the active owner for pilot exports.
+  app = app.post("/api/bookmarks/export", async (ctx) => {
+    const headers = new Headers({
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    const fail = (status: number, error: string) =>
+      Response.json({ error }, { status, headers });
+    if (ctx.req.headers.get("origin") !== new URL(getBaseUrl()).origin) {
+      return fail(403, "Invalid export origin.");
+    }
+    const { session, setCookieHeader } = await getSessionFromRequest(ctx.req);
+    if (!session) return fail(401, "Sign in to export bookmarks.");
+    if (setCookieHeader) headers.set("Set-Cookie", setCookieHeader);
+    const body = await ctx.req.json().catch(() => null);
+    if (body?.did !== session.did || privateAccess(session.did) === "off") {
+      return fail(403, "Reload Kipclip to check your account.");
+    }
+    const { scope, format } = body;
+    if (
+      !["public", "private", "all"].includes(scope) ||
+      !["html", "json"].includes(format)
+    ) {
+      return fail(400, "Choose which bookmarks and file format to export.");
+    }
+    try {
+      const publicRows = scope === "private"
+        ? []
+        : await loadBookmarksFromPds(session, true);
+      const privateRows = scope === "public"
+        ? []
+        : await readPrivateBookmarks(session.did);
+      if (!privateRows) {
+        return fail(403, "Reconnect private bookmarks before exporting.");
+      }
+      const content = format === "json"
+        ? JSON.stringify([
+          ...publicRows.map((row) => ({ ...row, visibility: "public" })),
+          ...privateRows.map((row) => ({ ...row, visibility: "private" })),
+        ])
+        : scope === "all"
+        ? exportBookmarksHtml(publicRows, privateRows)
+        : exportBookmarksHtml(scope === "private" ? privateRows : publicRows);
+      headers.set(
+        "Content-Type",
+        format === "json"
+          ? "application/json; charset=utf-8"
+          : "text/html; charset=utf-8",
+      );
+      headers.set(
+        "Content-Disposition",
+        `attachment; filename="kipclip-${scope}-bookmarks.${format}"`,
+      );
+      return new Response(content, { headers });
+    } catch (error) {
+      if (error instanceof PrivateError) {
+        return fail(error.status, error.message);
+      }
+      return fail(
+        502,
+        "Could not read all the selected bookmarks. No file was created. Try again.",
+      );
     }
   });
 
